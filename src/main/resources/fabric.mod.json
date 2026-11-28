@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "spidersense",
-  "version": "1.0.7",
+  "version": "${version}",
 
   "name": "SpiderSense",
   "description": "Highlights hostile mobs and slimes that can see the player in survival mode",
@@ -9,11 +9,11 @@
     "Nort8985"
   ],
   "contact": {
-    "sources": "https://github.com/FabricMC/fabric-example-mod"
+    "sources": "https://github.com/Nort8985/SpiderSense-1.21.9"
   },
 
   "license": "MIT",
-  "icon": "assets/modid/icon.png",
+  "icon": "assets/spidersense/icon.png",
 
   "environment": "*",
   "mixins": [
@@ -21,7 +21,7 @@
   ],
 
   "depends": {
-    "fabricloader": ">=0.11.3",
-    "minecraft": ">=1.21.9"
+    "fabricloader": ">=0.17.3",
+    "minecraft": "~1.21.11"
   }
 }

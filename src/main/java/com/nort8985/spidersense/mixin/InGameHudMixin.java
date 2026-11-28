@@ -23,7 +23,7 @@ public class InGameHudMixin {
 
     @Inject(method = "render", at = @At("TAIL"))
     void renderMonsterOverlay(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
-        if (client.player != null && client.interactionManager.getCurrentGameMode().isSurvivalLike() && MonsterHighlighter.closestMob != null) {
+        if (client.player != null && client.interactionManager != null && client.interactionManager.getCurrentGameMode().isSurvivalLike() && MonsterHighlighter.closestMob != null) {
             String mobName = MonsterHighlighter.closestMob.getType().getName().getString();
             String text = mobName + " (" + String.format("%.0f", MonsterHighlighter.closestDistance) + "m)";
 
