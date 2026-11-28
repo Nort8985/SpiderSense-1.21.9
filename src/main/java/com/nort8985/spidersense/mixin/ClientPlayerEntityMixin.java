@@ -36,7 +36,7 @@ public class ClientPlayerEntityMixin {
         } else MonsterHighlighter.duration--;
 
         World world = client.world;
-        if (world != null && client.interactionManager.getCurrentGameMode() == GameMode.SURVIVAL) {
+        if (world != null && client.interactionManager != null && client.interactionManager.getCurrentGameMode() == GameMode.SURVIVAL) {
             var pos = new Vec3d(player.getX(), player.getY(), player.getZ());
             List<MobEntity> entities = world.getEntitiesByClass(MobEntity.class, new Box(pos.getX() - 16, pos.getY() - 8, pos.getZ() - 16, pos.getX() + 16, pos.getY() + 8, pos.getZ() + 16), e -> (e instanceof HostileEntity && ((HostileEntity) e).canSee(player)) || (e instanceof SlimeEntity && e.canSee(player)));
             if (!entities.isEmpty()) {

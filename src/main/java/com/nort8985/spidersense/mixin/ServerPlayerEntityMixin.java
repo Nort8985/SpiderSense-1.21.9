@@ -1,6 +1,5 @@
 package com.nort8985.spidersense.mixin;
 
-import com.nort8985.spidersense.MonsterHighlighter;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.entity.Entity;
@@ -19,11 +18,13 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import java.util.List;
 
 @Environment(EnvType.SERVER)
 @Mixin(ServerPlayerEntity.class)
 public abstract class ServerPlayerEntityMixin extends Entity {
+    private static final int GLOW_DURATION = 40;          // 2 seconds
+    private static final int GLOW_REFRESH_THRESHOLD = 20; // only re-apply when the glow is about to run out
+
     public ServerPlayerEntityMixin(EntityType<?> type, World world) { super(type, world); }
 
     @Inject(method = "tick", at = @At("HEAD"))
@@ -33,7 +34,15 @@ public abstract class ServerPlayerEntityMixin extends Entity {
         if (world != null && player.getGameMode() == GameMode.SURVIVAL) {
             var pos = new Vec3d(player.getX(), player.getY(), player.getZ());
             var entities = world.getEntitiesByClass(MobEntity.class, new Box(pos.getX() - 16, pos.getY() - 8, pos.getZ() - 16, pos.getX() + 16, pos.getY() + 8, pos.getZ() + 16), e -> (e instanceof HostileEntity && ((HostileEntity) e).canSee(player)) || (e instanceof SlimeEntity && e.canSee(player)));
-            for (MobEntity entity : entities) entity.addStatusEffect(new StatusEffectInstance(StatusEffects.GLOWING, 1200));
+            for (MobEntity entity : entities) {
+                // Refresh a short glow instead of a 60-second one every tick:
+                // it stays on while the mob sees you and fades ~2s after it loses sight.
+                // Skip the call when the effect still has enough time to avoid resending packets every tick.
+                StatusEffectInstance current = entity.getStatusEffect(StatusEffects.GLOWING);
+                if (current == null || current.getDuration() < GLOW_REFRESH_THRESHOLD) {
+                    entity.addStatusEffect(new StatusEffectInstance(StatusEffects.GLOWING, GLOW_DURATION));
+                }
+            }
         }
     }
 }
