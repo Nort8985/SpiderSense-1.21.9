@@ -10,6 +10,7 @@ A Minecraft Fabric mod that enhances your awareness by highlighting hostile mobs
 - **Intuitive Outlines**: Hostile mobs and slimes that can see you are outlined on the client side for easy identification
 - **Visual Glow**: Mobs receive a glowing effect on the server side, making them stand out even in darkness
 - **HUD Threat Readout**: The name and distance of the closest watcher are shown above the hotbar
+- **Direction Arrow**: A 2D compass arrow (↑ ↗ → ↘ ↓ ↙ ← ↖) is drawn next to the mob name, pointing towards the closest threat
 - **Survival Mode Only**: Mod only activates in survival mode, so creative/building won't be disturbed
 - **Range Adaptive**: Detects mobs within a 32×16×32 block box around you (16 blocks horizontally, 8 blocks vertically)
 
@@ -19,7 +20,7 @@ The mod continuously scans for MobEntities (hostile mobs and slimes) in a box of
 
 - **Client Side**: White outline appears around the mob
 - **Server Side**: Mob glows with the glowing effect, refreshed while it can see you and fading about 2 seconds after it loses sight
-- **HUD**: The closest watcher is named on screen together with its distance in blocks
+- **HUD**: The closest watcher is named on screen together with its distance in blocks and a direction arrow pointing at it
 
 This creates a "Spider-Sense" like ability, alerting you to nearby threats that are aware of your presence.
 
