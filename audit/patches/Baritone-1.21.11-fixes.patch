@@ -1,3 +1,45 @@
+From a59c554e84bb7319a6bdee6cc49967a4da72f4c2 Mon Sep 17 00:00:00 2001
+From: Nort8985 <assasin22052007@gmail.com>
+Date: Fri, 11 Dec 2026 02:31:57 +0000
+Subject: [PATCH] Fix the movement mixin target for Minecraft 1.21.11
+
+`KeyboardInputMixin` injected into `KeyboardInput#tick()`. In 1.21.11 the input tick
+is declared by the superclass `Input` (`method_3129`); `KeyboardInput` only declares its
+constructor and `getMovementMultiplier`. Mixin builds its candidate list from the methods
+physically present in the target class (`TargetSelectors.findRootTargets`), so the
+injection resolved to nothing and, with the default requirement of one match, the mod
+failed to initialise: Baritone never started, so the pathfinder stayed idle.
+
+`InputMixin` now targets `Input` and shadows its two fields (`playerInput`,
+`movementVector`), returning early unless the instance is a `KeyboardInput` so the
+controller path keeps its own behaviour. Modifying `Input#tick` also runs strictly earlier
+than `KeyboardInput#tick` used to, i.e. before the movement vector is handed to the
+player, which is what the feature needs. Pathfinding logic is untouched.
+
+The mixin config is updated to the single new class, and the version is bumped to 1.0.4
+because 1.0.3 is already released.
+---
+ gradle.properties                             |  2 +-
+ .../java/com/baritone/mixin/InputMixin.java   | 64 +++++++++++++++++++
+ .../baritone/mixin/KeyboardInputMixin.java    | 38 -----------
+ src/main/resources/baritone.mixins.json       |  8 +--
+ 4 files changed, 69 insertions(+), 43 deletions(-)
+ create mode 100644 src/main/java/com/baritone/mixin/InputMixin.java
+ delete mode 100644 src/main/java/com/baritone/mixin/KeyboardInputMixin.java
+
+diff --git a/gradle.properties b/gradle.properties
+index f5c3473..ad75028 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -11,7 +11,7 @@ loom_version=1.19-SNAPSHOT
+ yarn_mappings=1.21.11+build.6
+ 
+ # Mod Properties
+-version=1.0.3
++version=1.0.4
+ group=com.baritone
+ 
+ # Dependencies
 diff --git a/src/main/java/com/baritone/mixin/InputMixin.java b/src/main/java/com/baritone/mixin/InputMixin.java
 new file mode 100644
 index 0000000..51482a5
@@ -131,3 +173,6 @@ index 3cf077c..388f092 100644
 +		"InputMixin"
 +	]
  }
+-- 
+2.39.5
+

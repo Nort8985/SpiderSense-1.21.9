@@ -1,3 +1,114 @@
+From 4dfde575253862b0d83b6fa243da837b8b0ad5e7 Mon Sep 17 00:00:00 2001
+From: Nort8985 <assasin22052007@gmail.com>
+Date: Fri, 11 Dec 2026 02:31:57 +0000
+Subject: [PATCH] Keep render state from leaking, respect F1, stop keybindings
+ firing into screens
+
+Three defects that all showed up as the game drawing wrong things rather than as a
+mod error, which is why they survived CI: the strings inside @Inject and the shape of
+the pose stack are not checked by the compiler.
+
+GhostBlockRenderer / HighlightRenderer: pushPose() had no finally guard. If a block
+model threw, the matching popPose() never ran and the world PoseStack stayed one level
+deeper for the rest of the frame - which shifts or hides unrelated rendering (hand,
+entities, other mods' overlays), and the failure pattern depends on pass order. The
+ghost render now counts its own pushes and unwinds exactly that many in finally, and
+always drains ghostBuffers.end(); the highlight renderer got the same try/finally.
+
+KeyBindings.tick(): vanilla keeps processing key bindings while a screen is open (that
+is why F3 works in the inventory), so the plain-arrow nudge keys, R/T/M/O/L/U/H and B
+fired while the player typed in chat or in the schematic search field, and everything
+pressed while a screen was open stayed queued and fired as a burst the moment it
+closed - moving the ghost several blocks at once. The handler now drains those queues
+when a screen is open instead of acting on them; every binding still works from the
+world exactly as before.
+
+BuildOverlay.render(): a HUD element registered through HudElementRegistry is not
+covered by the vanilla hideGui check, so F1 left the panel on an otherwise empty screen.
+It now returns early when options.hideGui is set.
+
+docs/release-notes-1.0.5.md describes the changes; version bumped to 1.0.5 since 1.0.4
+is released.
+---
+ docs/release-notes-1.0.5.md                   | 52 +++++++++++++++++++
+ gradle.properties                             |  2 +-
+ .../buildvision/keys/KeyBindings.java         | 22 ++++++++
+ .../render/GhostBlockRenderer.java            | 41 +++++++++++++--
+ .../buildvision/render/HighlightRenderer.java | 30 ++++++-----
+ .../nort8985/buildvision/ui/BuildOverlay.java |  6 +++
+ 6 files changed, 134 insertions(+), 19 deletions(-)
+ create mode 100644 docs/release-notes-1.0.5.md
+
+diff --git a/docs/release-notes-1.0.5.md b/docs/release-notes-1.0.5.md
+new file mode 100644
+index 0000000..e615ec2
+--- /dev/null
++++ b/docs/release-notes-1.0.5.md
+@@ -0,0 +1,52 @@
++# BuildVision 1.0.5
++
++Стабильность интерфейса: состояние стека поз больше не может «протечь» в остальные отрисовки кадра,
++оверлей уважает F1, а клавиши мо́да не перехватываются открытым окном.
++
++## Исправлено: сбой при отрисовке оставлял игру с испорченным стеком поз
++
++`GhostBlockRenderer` и `HighlightRenderer` делали `pushPose()` … `popPose()` без `finally`. Если
++модель блока бросала исключение (повреждённая схема, отсутствующий блок, выход за бюджет отрисовки
++кадра), парный `popPose()` не выполнялся. `PoseStack` мирового рендера оставался на один уровень
++глубже, и после этого **все** остальные объекты кадра рисовались со сдвинутым трансформом: в
++зависимости от порядка проходов это выглядит как съехавшая или пропавшая рука, смещённые сущности
++либо исчезнувшие блоки. `Guard.run` исключение ловил, но стек не восстанавливал.
++
++Теперь:
++
++* `HighlightRenderer` — `pushPose()` / `popPose()` в `try/finally`;
++* `GhostBlockRenderer` — счётчик собственных пушей (`poseDepth`) и `finally`, который разворачивает
++  ровно столько уровней, сколько добавил сам мо́д (чужие поззы не трогаются), плюс гарантированный
++  `ghostBuffers.end()`.
++
++## Исправлено: F1 не скрывал оверлей
++
++Элементы, зарегистрированные через Fabric `HudElementRegistry`, ванильной проверкой `hideGui` не
++скрываются. Панель BuildVision продолжала висеть на полностью пустом экране — со стороны это
++выглядело как «мо́д сломал скрытие HUD». `BuildOverlay.render()` теперь сам проверяет
++`minecraft.options.hideGui`.
++
++## Исправлено: клавиши мо́да срабатывали при наборе текста и «выстреливали» пачкой после закрытия окна
++
++Ванилла продолжает обрабатывать нажатия биндов при открытом экране — ровно так же, как F3 работает
++поверх инвентаря. Из-за этого:
++
++* голые **стрелки** (сдвиг схемы) и `R` / `T` / `M` / `O` / `L` / `U` / `H` / `B` срабатывали, пока
++  вы печатаете в чате или в поле поиска схемы;
++* всё нажатое при открытом окне накапливалось в очереди и исполнялось пачкой в момент закрытия
++  экрана — схема могла уехать на несколько блоков сразу.
++
++`KeyBindings.tick()` теперь при открытом экране **дренирует** очереди нажатий вместо исполнения.
++Все действия доступны из мира ровно как раньше; `openGui` тоже дренируется, поэтому `B`, набранное
++в чате, не открывает окно после выхода из чата.
++
++## Что не менялось
++
++Форматы схем, палитры, режимы отрисовки (`TINTED` / `TEXTURED` / `BOX`), точность отсечения секций,
++трекер прогресса, материалы, экраны, формат конфига — без изменений. Никаких изменений в алгоритмах.
++
++## Проверка
++
++`./gradlew build` в CI (JDK 25, Loom 1.19, Mojang mappings для 1.21.11) и unit-тесты
++(`TransformMathTest`, `SchematicParsingTest`, `PaletteTest`). Полноценный запуск игры — за игроком:
++проверить F1, набор текста в чате при открытом BuildVision и отрисовку большой схемы.
+diff --git a/gradle.properties b/gradle.properties
+index 20cb7bd..844eaaf 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -10,6 +10,6 @@ loom_version=1.19-SNAPSHOT
+ fabric_api_version=0.141.6+1.21.11
+ 
+ # Mod properties
+-mod_version=1.0.4
++mod_version=1.0.5
+ maven_group=com.nort8985
+ archives_base_name=buildvision
 diff --git a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java b/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
 index c7a7fe0..1cc5e83 100644
 --- a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
@@ -174,3 +285,6 @@ index a2a2729..111da06 100644
  		Font font = minecraft.font;
  		ProgressStats stats = this.client.progressTracker().stats();
  
+-- 
+2.39.5
+

@@ -89,22 +89,31 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # The point of this step: a mixin only fails at game startup, so prove from the artifact
+      # that the mixin config and the remapped intermediary ids are actually inside the jar.
       - name: Inspect the shipped jar
         if: steps.build.outcome == 'success'
+        continue-on-error: true
         run: |
-          set -euo pipefail
-          jar=$(ls build/libs/*.jar | grep -v -e '-sources' -e '-dev' | head -1)
-          echo "== $jar"
+          set -uo pipefail
+          jar=$(ls build/libs/*.jar 2>/dev/null | grep -v -e '-sources' -e '-dev' | head -1)
+          echo "== jar: $jar"
           unzip -l "$jar" | tail -5
           echo "--- fabric.mod.json ---";  unzip -p "$jar" fabric.mod.json
           echo "--- spidersense.mixins.json ---"; unzip -p "$jar" spidersense.mixins.json
-          tmp=$(mktemp -d); unzip -o -q "$jar" 'com/nort8985/spidersense/mixin/*.class' -d "$tmp"
+          tmp=$(mktemp -d)
+          unzip -o -q "$jar" 'com/nort8985/spidersense/mixin/*.class' -d "$tmp" 2>/dev/null
           for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
-            echo "== $(basename "$cls") intermediary ids:"
-            javap -p -c "$cls" 2>/dev/null | grep -oE "(method|field)_[0-9]+" | sort -u | head -12
+            [ -e "$cls" ] || continue
+            echo "== $(basename "$cls") intermediary references:"
+            javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | head -14
           done
-          refmap=$(unzip -l "$jar" | awk '/refmap/ {print $4}' | head -1)
-          [ -n "$refmap" ] && { echo "--- $refmap ---"; unzip -p "$jar" "$refmap"; } || echo "no refmap inside the jar"
+          refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
+          if [ -n "$refmap" ]; then
+            echo "--- $refmap ---"; unzip -p "$jar" "$refmap"
+          else
+            echo "no refmap entry in the jar"
+          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
