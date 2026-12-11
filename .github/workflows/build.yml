@@ -91,7 +91,7 @@ jobs:
             for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
               [ -e "$cls" ] || continue
               echo "== $(basename "$cls") intermediary references:"
-              javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | head -14
+              javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | sed -n '1,14p'
             done
             refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
             if [ -n "$refmap" ]; then
@@ -100,6 +100,8 @@ jobs:
               echo "no refmap entry in the jar"
             fi
           } 2>&1 | tee ci-jar-inspect.txt
+          mkdir -p ci
+          cp ci-jar-inspect.txt ci/jar-inspect.txt
 
       # The log is committed back to the branch, because that is a path that is reachable from a
       # sandbox with only github.com access.
