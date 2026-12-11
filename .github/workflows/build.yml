@@ -126,7 +126,10 @@ jobs:
               strings = {s.decode() for s in re.findall(rb'[\x20-\x7e]{3,}', z.read(n))}
               hits = {k: (k in strings, v in strings) for k, v in pairs.items()}
               used = {k: v for k, v in hits.items() if any(v)}
-              print(f"== {n}: {used}")
+              report = ", ".join(f"{k}{'->' + pairs[k] if inter else ' (NAMED ONLY)'}"
+                                 for k, (named, inter) in used.items()) or "no injected method names"
+              print(f"== {n}: {report}")
+              print(f"::notice::{n} :: {report} :: refmap={'yes' if refmaps else 'none (Loom inlines ids)'}")
               for name, (named, inter) in used.items():
                   if named and not inter:
                       bad += 1
