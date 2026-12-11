@@ -105,6 +105,38 @@ jobs:
           mkdir -p ci
           cp ci-jar-inspect.txt ci/jar-inspect.txt
 
+      - name: Check how mixin references ended up in the jar
+        if: steps.build.outcome == 'success'
+        run: |
+          python3 - <<'PY'
+          import zipfile, re, glob, sys
+          jars = [j for j in glob.glob('build/libs/*.jar') if not j.endswith(('-sources.jar', '-dev.jar'))]
+          jar = jars[0]
+          z = zipfile.ZipFile(jar)
+          # yarn name -> intermediary id for 1.21.11, both from the yarn mappings branch build.6
+          pairs = {'playerTick': 'method_14226', 'tick': 'method_1574',
+                   'hasOutline': 'method_27022', 'render': 'method_1735',
+                   'handledScreenTick': 'method_37432', 'addDrawableChild': 'method_37063'}
+          refmaps = [n for n in z.namelist() if 'refmap' in n]
+          print(f"jar={jar} refmap entries={refmaps}")
+          bad = 0
+          for n in z.namelist():
+              if '/mixin/' not in n or not n.endswith('.class'):
+                  continue
+              strings = {s.decode() for s in re.findall(rb'[\x20-\x7e]{3,}', z.read(n))}
+              hits = {k: (k in strings, v in strings) for k, v in pairs.items()}
+              used = {k: v for k, v in hits.items() if any(v)}
+              print(f"== {n}: {used}")
+              for name, (named, inter) in used.items():
+                  if named and not inter:
+                      bad += 1
+                      print(f"::error::{n} keeps the mapped name '{name}' with no intermediary id and no refmap -> the injection cannot resolve at runtime")
+          if not refmaps and bad:
+              print("::error::no refmap in the jar and unremapped mixin strings")
+          elif bad == 0:
+              print("::notice::every mixin method reference in the jar carries an intermediary id")
+          PY
+
       # The log is committed back to the branch, because that is a path that is reachable from a
       # sandbox with only github.com access.
       - name: Commit the build log
