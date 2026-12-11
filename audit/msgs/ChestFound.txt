@@ -1,0 +1,14 @@
+Use the yarn names for the 1.21.11 screen methods
+
+The two screen mixins injected by hard-coded intermediary ids: HandledScreenMixin used
+method_37432 and ScreenAccessMixin method_37063 / method_37066. Those ids are not wrong
+today - the methods still exist and Mixin resolves them - but they are a compile-time
+blind spot: the moment the mapping shifts, the injection silently resolves to nothing
+and the mod stops working with no error in the log. The yarn names are the stable,
+readable handle and are what the 1.21.11 branch maps:
+
+  method_37432 -> handledScreenTick
+  method_37063 -> addDrawableChild
+  method_37066 -> remove (the Renderable aspect)
+
+Behaviour is unchanged; version bumped to 1.0.4 because 1.0.3 is released.

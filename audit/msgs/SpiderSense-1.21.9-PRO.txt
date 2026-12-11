@@ -1,0 +1,27 @@
+Fix the fatal 1.21.11 mixin target and the state that never recovers
+
+ClientPlayerEntityMixin injected into ClientPlayerEntity#tick(). In 1.21.11 that method
+is declared by Entity only (method_5773) and merely inherited here, and Mixin picks
+targets from the methods physically present in the target class, so the injection
+matched nothing. With defaultRequire=1 and "required": true that is not a silent no-op:
+mixin application fails during mod init and the game aborts before it draws a single
+screen, which is what "install the mod, the UI is gone / it hangs on launch" really was.
+Compiling and CI cannot see it, because the strings inside @Inject are not type-checked.
+
+- new HighlightScanner runs the scan from MinecraftClient#tick (TAIL), which is declared
+  on that class, is once per client tick, on the client thread, and after the player has
+  been ticked, so the order of the previous code is preserved; the mixin targets
+  MinecraftClient#hasOutline as before. ClientPlayerEntityMixin is deleted and the mixin
+  config updated.
+- InGameHudMixin: the "give up after 5 errors" latch was session-permanent, so one
+  transient failure hid the HUD until Minecraft restarted. It is now reset when the world
+  changes, and the tracked-id set is cleared with it. The panel measured its own string
+  width three times per frame; that is now once.
+- MonsterHighlighter: the scan state held strong references to entities from the previous
+  world, which kept the old ClientWorld reachable and left stale outlines after a rejoin;
+  it now tracks ids, resets on world change and expires on re-scan.
+- distances formatted with Locale.ROOT (they rendered as "1,2 m" under a Russian locale).
+- version 1.1.1+1.21.11, release workflow and notes updated to match.
+
+Behaviour preserved: Shift for hostiles and slimes, Ctrl for players, keys ignored while
+a screen is open or the window is unfocused, fully client-side.

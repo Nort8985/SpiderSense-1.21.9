@@ -1,0 +1,17 @@
+Fix the movement mixin target for Minecraft 1.21.11
+
+`KeyboardInputMixin` injected into `KeyboardInput#tick()`. In 1.21.11 the input tick
+is declared by the superclass `Input` (`method_3129`); `KeyboardInput` only declares its
+constructor and `getMovementMultiplier`. Mixin builds its candidate list from the methods
+physically present in the target class (`TargetSelectors.findRootTargets`), so the
+injection resolved to nothing and, with the default requirement of one match, the mod
+failed to initialise: Baritone never started, so the pathfinder stayed idle.
+
+`InputMixin` now targets `Input` and shadows its two fields (`playerInput`,
+`movementVector`), returning early unless the instance is a `KeyboardInput` so the
+controller path keeps its own behaviour. Modifying `Input#tick` also runs strictly earlier
+than `KeyboardInput#tick` used to, i.e. before the movement vector is handed to the
+player, which is what the feature needs. Pathfinding logic is untouched.
+
+The mixin config is updated to the single new class, and the version is bumped to 1.0.4
+because 1.0.3 is already released.
