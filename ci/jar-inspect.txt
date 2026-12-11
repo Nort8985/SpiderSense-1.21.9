@@ -1,0 +1,85 @@
+== jar: build/libs/SpiderSense-1.1.1+1.21.11.jar
+     3103  1980-01-01 00:00   com/nort8985/spidersense/util/RenderGuard.class
+      534  1980-01-01 00:00   fabric.mod.json
+      291  1980-01-01 00:00   spidersense.mixins.json
+---------                     -------
+  1109491                     22 files
+--- fabric.mod.json ---
+{
+  "schemaVersion": 1,
+  "id": "spidersense",
+  "version": "1.1.1+1.21.11",
+
+  "name": "SpiderSense",
+  "description": "Highlights hostile mobs and slimes that can see the player in survival mode",
+  "authors": [
+    "Nort8985"
+  ],
+  "contact": {
+    "sources": "https://github.com/Nort8985/SpiderSense-1.21.9"
+  },
+
+  "license": "MIT",
+  "icon": "assets/spidersense/icon.png",
+
+  "environment": "*",
+  "mixins": [
+    "spidersense.mixins.json"
+  ],
+
+  "depends": {
+    "fabricloader": ">=0.17.3",
+    "minecraft": "~1.21.11"
+  }
+}
+--- spidersense.mixins.json ---
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.nort8985.spidersense.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "client": [
+    "InGameHudMixin",
+    "MinecraftClientMixin"
+  ],
+  "server": [
+    "ServerPlayerEntityMixin"
+  ]
+}
+== InGameHudMixin.class intermediary references:
+field_1687
+field_1690
+field_1724
+field_1755
+field_1761
+field_1772
+field_1842
+field_2035
+field_9215
+method_1727
+method_22683
+method_23317
+method_23321
+method_25294
+   javap lines: 198
+== MinecraftClientMixin.class intermediary references:
+   (none)
+   javap lines: 26
+== ServerPlayerEntityMixin.class intermediary references:
+field_5912
+field_6002
+field_9215
+method_23317
+method_23318
+method_23321
+method_5584
+method_5805
+method_6092
+method_6112
+method_68876
+method_8390
+   javap lines: 150
+no refmap entry in the jar
