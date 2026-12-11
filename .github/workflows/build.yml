@@ -110,7 +110,7 @@ jobs:
       - name: Check mixin strings in the built jar
         if: steps.build.outcome == 'success'
         run: |
-          python3 audit/tools/check_jar_mixin_strings.py | tee jar-strings.txt
+          python3 audit/tools/check_jar_mixin_strings.py '' --dump | tee jar-strings.txt || python3 audit/tools/check_jar_mixin_strings.py --dump | tee jar-strings.txt
           sed -n 's/^   ok: /::notice::mixin reference remapped: /p' jar-strings.txt
           sed -n 's/^   intermediary ids/::notice::intermediary ids/p' jar-strings.txt
           sed -n 's/^   ::error:: /::error::/p' jar-strings.txt

@@ -85,6 +85,15 @@ def main():
             else:
                 print(f"   ok: {name} -> {inter}")
 
+    if "--dump" in sys.argv:
+        for cls in mixin_classes:
+            strings = sorted(ascii_runs(z.read(cls)))
+            keep = [x for x in strings if not x.startswith("L") and "[" not in x]
+            print(f"\n---- all strings of {cls} ({len(keep)})")
+            for i in range(0, len(keep), 12):
+                chunk = ", ".join(keep[i:i + 12])
+                print(f"::notice::{cls.split('/')[-1]} | {chunk}"[:1500])
+
     print()
     if problems:
         print(f"RESULT: {problems} unremapped mixin reference(s)")
