@@ -25,16 +25,16 @@ Fabric Loom: 1.13.3
 > Task :processIncludeJars
 > Task :sourcesJar
 > Task :remapJar
-> Task :remapSourcesJar
 > Task :compileTestJava
-> Task :assemble
 > Task :processTestResources NO-SOURCE
 > Task :testClasses
+> Task :remapSourcesJar
 > Task :test
+> Task :assemble
 > Task :validateAccessWidener NO-SOURCE
 > Task :check
 > Task :build
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1796956656896.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/build-1796956848973.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/SpiderSense-1.21.9/SpiderSense-1.21.9/build/reports/problems/problems-report.html
 
@@ -44,5 +44,5 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/8.14/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 1m 5s
+BUILD SUCCESSFUL in 48s
 10 actionable tasks: 10 executed
