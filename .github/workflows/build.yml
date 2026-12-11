@@ -30,10 +30,9 @@ jobs:
           chmod +x ./gradlew
           ./gradlew build --stacktrace --no-daemon --console=plain 2>&1 | tee build.log
 
-      # GitHub only serves the raw run log from a host that is unreachable for automated
-      # tooling, while check annotations come back from the API. So every Java diagnostic and
-      # Gradle failure is re-published as an annotation (and mirrored into ci/build.log, which
-      # is committed below) to make the failure readable.
+      # GitHub only serves the raw run log from a host automated tooling often cannot reach, while
+      # check annotations come back from the API, so every Java diagnostic and Gradle failure is
+      # re-published as an annotation.
       - name: Publish diagnostics
         if: always()
         run: |
@@ -72,15 +71,49 @@ jobs:
                   print(f"::{level} file={path},line={lineno}::{payload}")
           PY
 
+      # Mixins are only applied when the game starts, so a broken target is invisible to the
+      # compiler. Read the shipped jar instead: the mixin config that loads, and the intermediary
+      # ids the mixin references were remapped to, are the evidence that matters.
+      - name: Inspect the shipped jar
+        id: inspect
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          {
+            jar=$(ls build/libs/*.jar 2>/dev/null | grep -v -e '-sources' -e '-dev' | head -1)
+            echo "== jar: $jar"
+            unzip -l "$jar" | tail -5
+            echo "--- fabric.mod.json ---";  unzip -p "$jar" fabric.mod.json
+            echo "--- spidersense.mixins.json ---"; unzip -p "$jar" spidersense.mixins.json
+            tmp=$(mktemp -d)
+            unzip -o -q "$jar" 'com/nort8985/spidersense/mixin/*.class' -d "$tmp" 2>/dev/null
+            for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
+              [ -e "$cls" ] || continue
+              echo "== $(basename "$cls") intermediary references:"
+              javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | head -14
+            done
+            refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
+            if [ -n "$refmap" ]; then
+              echo "--- $refmap ---"; unzip -p "$jar" "$refmap"
+            else
+              echo "no refmap entry in the jar"
+            fi
+          } 2>&1 | tee ci-jar-inspect.txt
+
+      # The log is committed back to the branch, because that is a path that is reachable from a
+      # sandbox with only github.com access.
       - name: Commit the build log
         if: always()
         run: |
           set -euo pipefail
           mkdir -p ci
           cp build.log ci/build.log
+          if [ -f ci-jar-inspect.txt ]; then cp ci-jar-inspect.txt ci/jar-inspect.txt; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f ci/build.log
+          if [ -f ci-jar-inspect.txt ]; then git add -f ci-jar-inspect.txt; fi
           if ! git diff --cached --quiet; then
             git commit -q -m "ci: build log for ${{ github.sha }} [skip ci]"
             git push -q "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
@@ -88,32 +121,6 @@ jobs:
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # The point of this step: a mixin only fails at game startup, so prove from the artifact
-      # that the mixin config and the remapped intermediary ids are actually inside the jar.
-      - name: Inspect the shipped jar
-        if: steps.build.outcome == 'success'
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          jar=$(ls build/libs/*.jar 2>/dev/null | grep -v -e '-sources' -e '-dev' | head -1)
-          echo "== jar: $jar"
-          unzip -l "$jar" | tail -5
-          echo "--- fabric.mod.json ---";  unzip -p "$jar" fabric.mod.json
-          echo "--- spidersense.mixins.json ---"; unzip -p "$jar" spidersense.mixins.json
-          tmp=$(mktemp -d)
-          unzip -o -q "$jar" 'com/nort8985/spidersense/mixin/*.class' -d "$tmp" 2>/dev/null
-          for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
-            [ -e "$cls" ] || continue
-            echo "== $(basename "$cls") intermediary references:"
-            javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | head -14
-          done
-          refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
-          if [ -n "$refmap" ]; then
-            echo "--- $refmap ---"; unzip -p "$jar" "$refmap"
-          else
-            echo "no refmap entry in the jar"
-          fi
 
       - uses: actions/upload-artifact@v4
         if: always()
