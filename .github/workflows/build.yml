@@ -1,0 +1,143 @@
+name: Build
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build
+        id: build
+        run: |
+          set -o pipefail
+          chmod +x ./gradlew
+          ./gradlew build --stacktrace --no-daemon --console=plain 2>&1 | tee build.log
+
+      # GitHub only serves the raw run log from a host automated tooling often cannot reach, while
+      # check annotations come back from the API, so every Java diagnostic and Gradle failure is
+      # re-published as an annotation.
+      - name: Publish diagnostics
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          def esc(s):
+              return s.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+
+          lines = open("build.log", errors="replace").read().splitlines() if os.path.exists("build.log") else []
+          problems = []
+          for i, line in enumerate(lines):
+              m = re.match(r"^(/[^:]+\.java):(\d+): (error|warning): (.+)$", line)
+              if not m:
+                  continue
+              path, lineno, level, msg = m.group(1), m.group(2), m.group(3), m.group(4).strip()
+              detail = [d.strip() for d in lines[i + 1:i + 6] if d.strip() and set(d.strip()) > set("^ ")]
+              detail = [d for d in detail if not d.startswith("/")][:4]
+              if detail:
+                  msg += " >> " + " | ".join(detail)
+              problems.append((path, lineno, level, msg))
+          text = "\n".join(lines)
+          for m in re.finditer(r"^\* What went wrong:\n(.+)$", text, re.M):
+              problems.append(("gradle", "0", "error", m.group(1).strip()))
+          for m in re.finditer(r"^(FAILURE: .+)$", text, re.M):
+              problems.append(("gradle", "0", "error", m.group(1).strip()))
+
+          print(f"Found {len(problems)} diagnostics")
+          if not problems and "BUILD SUCCESSFUL" not in text:
+              print("::error::build failed with no parsed diagnostics; see ci/build.log")
+          for path, lineno, level, msg in problems[:40]:
+              payload = esc(msg)[:6000]
+              if path == "gradle":
+                  print(f"::error::{payload}")
+              else:
+                  print(f"::{level} file={path},line={lineno}::{payload}")
+          PY
+
+      # Mixins are only applied when the game starts, so a broken target is invisible to the
+      # compiler. Read the shipped jar instead: the mixin config that loads, and the intermediary
+      # ids the mixin references were remapped to, are the evidence that matters.
+      - name: Inspect the shipped jar
+        id: inspect
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          {
+            jar=$(ls build/libs/*.jar 2>/dev/null | grep -v -e '-sources' -e '-dev' | head -1)
+            echo "== jar: $jar"
+            unzip -l "$jar" | tail -5
+            echo "--- fabric.mod.json ---";  unzip -p "$jar" fabric.mod.json
+            echo "--- spidersense.mixins.json ---"; unzip -p "$jar" spidersense.mixins.json
+            tmp=$(mktemp -d)
+            unzip -o -q "$jar" 'com/nort8985/spidersense/mixin/*.class' -d "$tmp" 2>/dev/null
+            for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
+              [ -e "$cls" ] || continue
+              echo "== $(basename "$cls") intermediary references:"
+              javap -p -c "$cls" > /tmp/javap.txt 2>/dev/null || true
+              grep -oE '(method|field)_[0-9]+' /tmp/javap.txt | sort -u | sed -n '1,14p' || echo "   (none)"
+              wc -l < /tmp/javap.txt | sed 's/^/   javap lines: /'
+            done
+            refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
+            if [ -n "$refmap" ]; then
+              echo "--- $refmap ---"; unzip -p "$jar" "$refmap"
+            else
+              echo "no refmap entry in the jar"
+            fi
+          } 2>&1 | tee ci-jar-inspect.txt
+          mkdir -p ci
+          cp ci-jar-inspect.txt ci/jar-inspect.txt
+
+      # The log is committed back to the branch, because that is a path that is reachable from a
+      # sandbox with only github.com access.
+      - name: Commit the build log
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p ci
+          cp build.log ci/build.log
+          if [ -f ci-jar-inspect.txt ]; then cp ci-jar-inspect.txt ci/jar-inspect.txt; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f ci/build.log
+          if [ -f ci/jar-inspect.txt ]; then git add -f ci/jar-inspect.txt; fi
+          if ! git diff --cached --quiet; then
+            git commit -q -m "ci: build log for ${{ github.sha }} [skip ci]"
+            git push -q "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+              "HEAD:${{ github.head_ref || github.ref_name }}" || echo "::warning::could not push the log"
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spidersense-1.21.11
+          path: |
+            build/libs/*.jar
+            build.log
+          if-no-files-found: warn
+
+      - name: Fail when the build failed
+        if: always()
+        run: |
+          if [ "${{ steps.build.outcome }}" != "success" ]; then
+            echo "gradle build failed"; exit 1
+          fi

@@ -3,17 +3,14 @@
   "minVersion": "0.8",
   "package": "com.nort8985.spidersense.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": [
-    "MinecraftClientMixin"
-  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
   "client": [
-    "ClientPlayerEntityMixin",
-    "InGameHudMixin"
+    "InGameHudMixin",
+    "MinecraftClientMixin"
   ],
   "server": [
     "ServerPlayerEntityMixin"
-  ],
-  "injectors": {
-    "defaultRequire": 1
-  }
+  ]
 }

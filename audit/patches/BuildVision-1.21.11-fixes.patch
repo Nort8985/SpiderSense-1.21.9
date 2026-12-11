@@ -1,0 +1,290 @@
+From 4dfde575253862b0d83b6fa243da837b8b0ad5e7 Mon Sep 17 00:00:00 2001
+From: Nort8985 <assasin22052007@gmail.com>
+Date: Fri, 11 Dec 2026 02:31:57 +0000
+Subject: [PATCH] Keep render state from leaking, respect F1, stop keybindings
+ firing into screens
+
+Three defects that all showed up as the game drawing wrong things rather than as a
+mod error, which is why they survived CI: the strings inside @Inject and the shape of
+the pose stack are not checked by the compiler.
+
+GhostBlockRenderer / HighlightRenderer: pushPose() had no finally guard. If a block
+model threw, the matching popPose() never ran and the world PoseStack stayed one level
+deeper for the rest of the frame - which shifts or hides unrelated rendering (hand,
+entities, other mods' overlays), and the failure pattern depends on pass order. The
+ghost render now counts its own pushes and unwinds exactly that many in finally, and
+always drains ghostBuffers.end(); the highlight renderer got the same try/finally.
+
+KeyBindings.tick(): vanilla keeps processing key bindings while a screen is open (that
+is why F3 works in the inventory), so the plain-arrow nudge keys, R/T/M/O/L/U/H and B
+fired while the player typed in chat or in the schematic search field, and everything
+pressed while a screen was open stayed queued and fired as a burst the moment it
+closed - moving the ghost several blocks at once. The handler now drains those queues
+when a screen is open instead of acting on them; every binding still works from the
+world exactly as before.
+
+BuildOverlay.render(): a HUD element registered through HudElementRegistry is not
+covered by the vanilla hideGui check, so F1 left the panel on an otherwise empty screen.
+It now returns early when options.hideGui is set.
+
+docs/release-notes-1.0.5.md describes the changes; version bumped to 1.0.5 since 1.0.4
+is released.
+---
+ docs/release-notes-1.0.5.md                   | 52 +++++++++++++++++++
+ gradle.properties                             |  2 +-
+ .../buildvision/keys/KeyBindings.java         | 22 ++++++++
+ .../render/GhostBlockRenderer.java            | 41 +++++++++++++--
+ .../buildvision/render/HighlightRenderer.java | 30 ++++++-----
+ .../nort8985/buildvision/ui/BuildOverlay.java |  6 +++
+ 6 files changed, 134 insertions(+), 19 deletions(-)
+ create mode 100644 docs/release-notes-1.0.5.md
+
+diff --git a/docs/release-notes-1.0.5.md b/docs/release-notes-1.0.5.md
+new file mode 100644
+index 0000000..e615ec2
+--- /dev/null
++++ b/docs/release-notes-1.0.5.md
+@@ -0,0 +1,52 @@
++# BuildVision 1.0.5
++
++Стабильность интерфейса: состояние стека поз больше не может «протечь» в остальные отрисовки кадра,
++оверлей уважает F1, а клавиши мо́да не перехватываются открытым окном.
++
++## Исправлено: сбой при отрисовке оставлял игру с испорченным стеком поз
++
++`GhostBlockRenderer` и `HighlightRenderer` делали `pushPose()` … `popPose()` без `finally`. Если
++модель блока бросала исключение (повреждённая схема, отсутствующий блок, выход за бюджет отрисовки
++кадра), парный `popPose()` не выполнялся. `PoseStack` мирового рендера оставался на один уровень
++глубже, и после этого **все** остальные объекты кадра рисовались со сдвинутым трансформом: в
++зависимости от порядка проходов это выглядит как съехавшая или пропавшая рука, смещённые сущности
++либо исчезнувшие блоки. `Guard.run` исключение ловил, но стек не восстанавливал.
++
++Теперь:
++
++* `HighlightRenderer` — `pushPose()` / `popPose()` в `try/finally`;
++* `GhostBlockRenderer` — счётчик собственных пушей (`poseDepth`) и `finally`, который разворачивает
++  ровно столько уровней, сколько добавил сам мо́д (чужие поззы не трогаются), плюс гарантированный
++  `ghostBuffers.end()`.
++
++## Исправлено: F1 не скрывал оверлей
++
++Элементы, зарегистрированные через Fabric `HudElementRegistry`, ванильной проверкой `hideGui` не
++скрываются. Панель BuildVision продолжала висеть на полностью пустом экране — со стороны это
++выглядело как «мо́д сломал скрытие HUD». `BuildOverlay.render()` теперь сам проверяет
++`minecraft.options.hideGui`.
++
++## Исправлено: клавиши мо́да срабатывали при наборе текста и «выстреливали» пачкой после закрытия окна
++
++Ванилла продолжает обрабатывать нажатия биндов при открытом экране — ровно так же, как F3 работает
++поверх инвентаря. Из-за этого:
++
++* голые **стрелки** (сдвиг схемы) и `R` / `T` / `M` / `O` / `L` / `U` / `H` / `B` срабатывали, пока
++  вы печатаете в чате или в поле поиска схемы;
++* всё нажатое при открытом окне накапливалось в очереди и исполнялось пачкой в момент закрытия
++  экрана — схема могла уехать на несколько блоков сразу.
++
++`KeyBindings.tick()` теперь при открытом экране **дренирует** очереди нажатий вместо исполнения.
++Все действия доступны из мира ровно как раньше; `openGui` тоже дренируется, поэтому `B`, набранное
++в чате, не открывает окно после выхода из чата.
++
++## Что не менялось
++
++Форматы схем, палитры, режимы отрисовки (`TINTED` / `TEXTURED` / `BOX`), точность отсечения секций,
++трекер прогресса, материалы, экраны, формат конфига — без изменений. Никаких изменений в алгоритмах.
++
++## Проверка
++
++`./gradlew build` в CI (JDK 25, Loom 1.19, Mojang mappings для 1.21.11) и unit-тесты
++(`TransformMathTest`, `SchematicParsingTest`, `PaletteTest`). Полноценный запуск игры — за игроком:
++проверить F1, набор текста в чате при открытом BuildVision и отрисовку большой схемы.
+diff --git a/gradle.properties b/gradle.properties
+index 20cb7bd..844eaaf 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -10,6 +10,6 @@ loom_version=1.19-SNAPSHOT
+ fabric_api_version=0.141.6+1.21.11
+ 
+ # Mod properties
+-mod_version=1.0.4
++mod_version=1.0.5
+ maven_group=com.nort8985
+ archives_base_name=buildvision
+diff --git a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java b/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
+index c7a7fe0..1cc5e83 100644
+--- a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
++++ b/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
+@@ -60,6 +60,15 @@ public final class KeyBindings {
+ 
+ 	/** Called once per client tick; consumes queued key presses. */
+ 	public void tick() {
++		// While a screen is open the widgets own the keyboard. Vanilla still feeds key bind clicks
++		// with a GUI up (the same way F3 works over an inventory), so a bare arrow key or a letter
++		// typed into the schematic search box would move, rotate, mirror or reset the placement, and
++		// every press made while a window was open would fire in a burst the moment it closed.
++		// Draining the queue keeps all actions available from the world and removes both problems.
++		if (this.client.minecraft().screen != null) {
++			drainQueuedClicks();
++			return;
++		}
+ 		BuildVisionConfig config = this.client.configManager().config();
+ 		while (openGui.consumeClick()) {
+ 			if (this.client.minecraft().screen == null) {
+@@ -117,4 +126,17 @@ public final class KeyBindings {
+ 			this.client.configManager().save();
+ 		}
+ 	}
++	/** Consumes every queued press without acting on it. */
++	private static void drainQueuedClicks() {
++		for (KeyMapping mapping : new KeyMapping[] { openGui, toggleRender, rotateClockwise, rotateCounterClockwise,
++				mirror, moveXPlus, moveXMinus, moveZPlus, moveZMinus, moveYPlus, moveYMinus, cycleMode,
++				toggleHighlight, reset, toggleOverlay }) {
++			if (mapping != null) {
++				while (mapping.consumeClick()) {
++					// discard
++				}
++			}
++		}
++	}
++
+ }
+diff --git a/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java b/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
+index c13a6c3..9c60206 100644
+--- a/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
++++ b/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
+@@ -84,7 +84,38 @@ public final class GhostBlockRenderer {
+ 		this.indexedSchematic = null;
+ 	}
+ 
++	/**
++	 * Guarded entry point. {@link PoseStack} pairs must unwind even when a model throws: a pose left
++	 * on the stack corrupts every transform that the rest of the frame renders with, which is how a
++	 * world-space mod makes blocks, the crosshair or the hand appear displaced or vanish.
++	 */
+ 	public void render(WorldRenderContext context) {
++		PoseStack matrices = context.matrices();
++		try {
++			renderInner(context);
++		} finally {
++			while (this.poseDepth > 0) {
++				matrices.popPose();
++				this.poseDepth--;
++			}
++			this.ghostBuffers.end();
++		}
++	}
++
++	/** Number of poses this renderer pushed and has not popped yet. Client thread only. */
++	private int poseDepth;
++
++	private void push(PoseStack matrices) {
++		matrices.pushPose();
++		this.poseDepth++;
++	}
++
++	private void pop(PoseStack matrices) {
++		matrices.popPose();
++		this.poseDepth--;
++	}
++
++	private void renderInner(WorldRenderContext context) {
+ 		Minecraft minecraft = Minecraft.getInstance();
+ 		ClientLevel level = minecraft.level;
+ 		BuildVisionConfig config = this.configManager.config();
+@@ -131,7 +162,7 @@ public final class GhostBlockRenderer {
+ 
+ 		VertexConsumer boxConsumer = mode == RenderMode.BOX ? consumers.getBuffer(RenderTypes.debugFilledBox()) : null;
+ 
+-		matrices.pushPose();
++		this.push(matrices);
+ 		matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+ 		float tintStrength = mode == RenderMode.TINTED ? config.tintStrength : 0.0F;
+ 		this.ghostBuffers.begin(consumers, config.colorMissing, tintStrength, config.ghostAlpha);
+@@ -225,14 +256,14 @@ public final class GhostBlockRenderer {
+ 							offsetX + 1.0F, offsetY + 1.0F, offsetZ + 1.0F, Colors.withAlpha(color, config.ghostAlpha));
+ 				} else {
+ 					this.ghostBuffers.setTint(color);
+-					matrices.pushPose();
++					this.push(matrices);
+ 					matrices.translate(blockX, blockY, blockZ);
+ 					dispatcher.renderSingleBlock(state, matrices, this.ghostBuffers, FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+-					matrices.popPose();
++					this.pop(matrices);
+ 				}
+ 
+ 				if (++rendered >= budget) {
+-					matrices.popPose();
++					this.pop(matrices);
+ 					this.ghostBuffers.end();
+ 					this.lastRenderedCount = rendered;
+ 					return;
+@@ -240,7 +271,7 @@ public final class GhostBlockRenderer {
+ 			}
+ 		}
+ 
+-		matrices.popPose();
++		this.pop(matrices);
+ 		this.ghostBuffers.end();
+ 		this.lastRenderedCount = rendered;
+ 	}
+diff --git a/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java b/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
+index 5f5f558..55144f7 100644
+--- a/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
++++ b/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
+@@ -42,20 +42,24 @@ public final class HighlightRenderer {
+ 		}
+ 		Vec3 camera = minecraft.gameRenderer.getMainCamera().position();
+ 		PoseStack matrices = context.matrices();
++		// The pose is released in a finally block: if a vertex call throws, an unbalanced PoseStack
++		// would offset the transform for everything the frame renders afterwards.
+ 		matrices.pushPose();
+-		matrices.translate(target.getX() - camera.x, target.getY() - camera.y, target.getZ() - camera.z);
+-		Matrix4f matrix = matrices.last().pose();
++		try {
++			matrices.translate(target.getX() - camera.x, target.getY() - camera.y, target.getZ() - camera.z);
++			Matrix4f matrix = matrices.last().pose();
+ 
+-		VertexConsumer filled = context.consumers().getBuffer(RenderTypes.debugFilledBox());
+-		// outer soft glow
+-		BoxRenderer.drawFilledBox(filled, matrix, -INFLATE, -INFLATE, -INFLATE, 1.0F + INFLATE, 1.0F + INFLATE,
+-				1.0F + INFLATE, Colors.withAlpha(config.colorHighlight, 0.22F));
+-		// thin inner frame: six flat shells that read as an outline without needing a line pipeline
+-		float edge = 0.035F;
+-		int solid = Colors.withAlpha(config.colorHighlight, 0.85F);
+-		BoxRenderer.drawFilledBox(filled, matrix, -edge, -edge, -edge, 1.0F + edge, 0.0F, 0.0F + edge, solid);
+-		BoxRenderer.drawFilledBox(filled, matrix, -edge, 1.0F - edge, -edge, 1.0F + edge, 1.0F + edge, 1.0F + edge, solid);
+-
+-		matrices.popPose();
++			VertexConsumer filled = context.consumers().getBuffer(RenderTypes.debugFilledBox());
++			// outer soft glow
++			BoxRenderer.drawFilledBox(filled, matrix, -INFLATE, -INFLATE, -INFLATE, 1.0F + INFLATE, 1.0F + INFLATE,
++					1.0F + INFLATE, Colors.withAlpha(config.colorHighlight, 0.22F));
++			// thin inner frame: flat shells that read as an outline without needing a line pipeline
++			float edge = 0.035F;
++			int solid = Colors.withAlpha(config.colorHighlight, 0.85F);
++			BoxRenderer.drawFilledBox(filled, matrix, -edge, -edge, -edge, 1.0F + edge, 0.0F, 0.0F + edge, solid);
++			BoxRenderer.drawFilledBox(filled, matrix, -edge, 1.0F - edge, -edge, 1.0F + edge, 1.0F + edge, 1.0F + edge, solid);
++		} finally {
++			matrices.popPose();
++		}
+ 	}
+ }
+diff --git a/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java b/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
+index a2a2729..111da06 100644
+--- a/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
++++ b/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
+@@ -47,6 +47,12 @@ public final class BuildOverlay implements HudElement {
+ 			return;
+ 		}
+ 		Minecraft minecraft = Minecraft.getInstance();
++		if (minecraft.options.hideGui) {
++			// F1 hides the whole HUD. An element registered through the Fabric HUD API is not covered by
++			// vanilla's own check, so honour it here: otherwise the panel keeps floating on an
++			// otherwise empty screen and the mod looks like it broke the hide-GUI feature.
++			return;
++		}
+ 		Font font = minecraft.font;
+ 		ProgressStats stats = this.client.progressTracker().stats();
+ 
+-- 
+2.39.5
+

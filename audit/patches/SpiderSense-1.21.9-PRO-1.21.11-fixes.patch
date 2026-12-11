@@ -1,0 +1,425 @@
+From d0864858f4e5227e78e98dd876a65f71143f5704 Mon Sep 17 00:00:00 2001
+From: Nort8985 <assasin22052007@gmail.com>
+Date: Fri, 11 Dec 2026 02:31:57 +0000
+Subject: [PATCH] Fix the fatal 1.21.11 mixin target and the state that never
+ recovers
+
+ClientPlayerEntityMixin injected into ClientPlayerEntity#tick(). In 1.21.11 that method
+is declared by Entity only (method_5773) and merely inherited here, and Mixin picks
+targets from the methods physically present in the target class, so the injection
+matched nothing. With defaultRequire=1 and "required": true that is not a silent no-op:
+mixin application fails during mod init and the game aborts before it draws a single
+screen, which is what "install the mod, the UI is gone / it hangs on launch" really was.
+Compiling and CI cannot see it, because the strings inside @Inject are not type-checked.
+
+- new HighlightScanner runs the scan from MinecraftClient#tick (TAIL), which is declared
+  on that class, is once per client tick, on the client thread, and after the player has
+  been ticked, so the order of the previous code is preserved; the mixin targets
+  MinecraftClient#hasOutline as before. ClientPlayerEntityMixin is deleted and the mixin
+  config updated.
+- InGameHudMixin: the "give up after 5 errors" latch was session-permanent, so one
+  transient failure hid the HUD until Minecraft restarted. It is now reset when the world
+  changes, and the tracked-id set is cleared with it. The panel measured its own string
+  width three times per frame; that is now once.
+- MonsterHighlighter: the scan state held strong references to entities from the previous
+  world, which kept the old ClientWorld reachable and left stale outlines after a rejoin;
+  it now tracks ids, resets on world change and expires on re-scan.
+- distances formatted with Locale.ROOT (they rendered as "1,2 m" under a Russian locale).
+- version 1.1.1+1.21.11, release workflow and notes updated to match.
+
+Behaviour preserved: Shift for hostiles and slimes, Ctrl for players, keys ignored while
+a screen is open or the window is unfocused, fully client-side.
+---
+ .github/workflows/release.yml                 | 12 +--
+ RELEASE_NOTES.md                              | 52 ++++++----
+ gradle.properties                             |  2 +-
+ .../spidersensepro/HighlightScanner.java      | 96 +++++++++++++++++++
+ .../spidersensepro/MonsterHighlighter.java    | 15 +++
+ .../mixin/ClientPlayerEntityMixin.java        | 54 -----------
+ .../spidersensepro/mixin/InGameHudMixin.java  | 16 +++-
+ .../mixin/MinecraftClientMixin.java           | 11 +++
+ src/main/resources/spidersensepro.mixins.json |  1 -
+ 9 files changed, 176 insertions(+), 83 deletions(-)
+ create mode 100644 src/main/java/com/nort8985/spidersensepro/HighlightScanner.java
+ delete mode 100644 src/main/java/com/nort8985/spidersensepro/mixin/ClientPlayerEntityMixin.java
+
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index c00b50d..f8eafc4 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -19,11 +19,11 @@ jobs:
+         run: |
+           python3 - <<'PY'
+           import json, zipfile
+-          path = 'build/libs/spidersense-pro-1.1.0+1.21.11.jar'
++          path = 'build/libs/spidersense-pro-1.1.1+1.21.11.jar'
+           with zipfile.ZipFile(path) as jar:
+               metadata = json.loads(jar.read('fabric.mod.json'))
+               mixins = json.loads(jar.read('spidersensepro.mixins.json'))
+-              assert metadata['version'] == '1.1.0+1.21.11'
++              assert metadata['version'] == '1.1.1+1.21.11'
+               assert metadata['depends']['minecraft'] == '~1.21.11'
+               assert metadata['environment'] == 'client'
+               assert mixins['compatibilityLevel'] == 'JAVA_21'
+@@ -35,9 +35,9 @@ jobs:
+         env:
+           GH_TOKEN: ${{ github.token }}
+         run: |
+-          gh release create v1.1.0+1.21.11 \
+-            build/libs/spidersense-pro-1.1.0+1.21.11.jar \
+-            build/libs/spidersense-pro-1.1.0+1.21.11-sources.jar \
++          gh release create v1.1.1+1.21.11 \
++            build/libs/spidersense-pro-1.1.1+1.21.11.jar \
++            build/libs/spidersense-pro-1.1.1+1.21.11-sources.jar \
+             --target "$GITHUB_SHA" \
+-            --title 'SpiderSense PRO 1.1.0 — Fabric 1.21.11' \
++            --title 'SpiderSense PRO 1.1.1 — Fabric 1.21.11' \
+             --notes-file RELEASE_NOTES.md
+diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
+index 70f83c3..7ba2c44 100644
+--- a/RELEASE_NOTES.md
++++ b/RELEASE_NOTES.md
+@@ -1,25 +1,41 @@
+-## SpiderSense PRO 1.1.0 — Minecraft 1.21.11 (Fabric)
++## SpiderSense PRO 1.1.1 — Minecraft 1.21.11 (Fabric)
+ 
+ ### Установка
+ - Minecraft **1.21.11**, Java **21**, Fabric Loader **0.18.2+**.
+-- Скачайте **spidersense-pro-1.1.0+1.21.11.jar** и положите в клиентскую папку `mods`, удалив старую версию.
++- Скачайте **spidersense-pro-1.1.1+1.21.11.jar** и положите в клиентскую папку `mods`, удалив старую версию.
+ - **Fabric API не требуется.** `-sources.jar` — исходники для разработчиков.
++- Не ставьте вместе с обычной SpiderSense: мо́ды рисуют один и тот же оверлей поверх друг друга.
+ 
+-### Изменения
+-- Перенос на Minecraft 1.21.11 / Fabric / Java 21.
+-- Исправлено зависание подсветки после отпускания клавиш и смены режима.
+-- Исправлен сброс HUD, расстояние теперь трёхмерное.
+-- Shift выделяет враждебных мобов и слизей за стенами; Ctrl — других игроков.
+-- Клавиши в меню/чате и неактивном окне не включают принудительную подсветку.
+-- Подсветка теперь полностью клиентская: удалены серверные эффекты свечения на 60 секунд и общее состояние клавиш.
+-- Исправлены метаданные, Gradle Wrapper и README (RU/EN); добавлена CI-сборка.
++### Главное: мо́д мог не запускать игру вообще
++В Minecraft 1.21.11 метод `tick()` объявлен только в `Entity`. `ClientPlayerEntity` его больше
++не объявляет — только наследует. Mixin подбирает цели только среди методов, которые физически
++присутствуют в целевом классе, поэтому инъекция `@Inject(ClientPlayerEntity.tick)` не находила
++ни одной цели, а при `required: true` и `defaultRequire: 1` это **срыв загрузки игры**: загрузчик
++падал до отрисовки первого экрана. Для игрока это выглядело как «поставил мод — пропал интерфейс /
++игра не грузится».
+ 
+-### English
+-Requires Minecraft **1.21.11**, Java **21**, Fabric Loader **0.18.2+**. No Fabric API required.
+-Install the regular JAR on the client only; the sources JAR is for developers.
+-Fixes stale outlines/HUD and shared server/client key state. Outlines are now fully local,
+-without persistent server-side glowing effects. Shift highlights hostile mobs/slimes
+-through walls; Ctrl adds players. Survival only; detection box ±16 X/Z and ±8 Y.
++Компиляция и CI этого не показывают: строки внутри `@Inject` не проверяются на этапе сборки,
++мixin'ы применяются только при запуске.
+ 
+-**Validation / Проверка:** CI compilation and packaged metadata checks. In-game smoke testing
+-has not been performed in the agent environment / проверка в игре в окружении агента не выполнялась.
++### Исправлено
++- Сканирование перенесено на `MinecraftClient.tick()` (этот метод объявлен в классе, тот же такт и
++  тот же поток) в новый класс `HighlightScanner`; `ClientPlayerEntityMixin` удалён, конфиг mixin'ов
++  обновлён.
++- Подсветка и строка HUD корректно **сбрасываются при выходе из мира, повторном входе и смене
++  измерения**. Раньше флаг «сдался после 5 ошибок» был на всю сессию: одна случайная ошибка — и
++  оверлей исчезал навсегда.
++- Мо́д больше не удерживает ссылки на сущности прошлого мира (это мешало сборщику мусора освободить
++  предыдущий `ClientWorld`).
++- Ширина строки HUD измеряется один раз за кадр вместо трёх; расстояния форматируются с
++  `Locale.ROOT` (иначе в русской локали «1,2 м»).
++- Версия поднята до 1.1.1+1.21.11, CI-релиз обновлён под новое имя артефакта.
++
++### Сохранено без изменений
++- Shift — показывать всех враждебных мобов и слизей, Ctrl — других игроков.
++- Клавиши игнорируются в меню, чате и неактивном окне.
++- Подсветка полностью клиентская, серверных эффектов свечения нет.
++
++### Известные ограничения
++- Левый Ctrl — в ванилле спринт по умолчанию, поэтому «подсветка игроков» включается на бегу.
++- Проверено статически (парсинг, сверка с Yarn 1.21.11) и сборкой в CI; полноценный запуск игры
++  делает игрок.
+diff --git a/gradle.properties b/gradle.properties
+index 50092f5..a0663ae 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -5,6 +5,6 @@ minecraft_version=1.21.11
+ yarn_mappings=1.21.11+build.1
+ loader_version=0.18.2
+ 
+-mod_version=1.1.0+1.21.11
++mod_version=1.1.1+1.21.11
+ maven_group=com.nort8985
+ archives_base_name=spidersense-pro
+diff --git a/src/main/java/com/nort8985/spidersensepro/HighlightScanner.java b/src/main/java/com/nort8985/spidersensepro/HighlightScanner.java
+new file mode 100644
+index 0000000..3cfff5f
+--- /dev/null
++++ b/src/main/java/com/nort8985/spidersensepro/HighlightScanner.java
+@@ -0,0 +1,96 @@
++package com.nort8985.spidersensepro;
++
++import net.fabricmc.api.EnvType;
++import net.fabricmc.api.Environment;
++import net.minecraft.client.MinecraftClient;
++import net.minecraft.client.network.ClientPlayerEntity;
++import net.minecraft.client.world.ClientWorld;
++import net.minecraft.entity.mob.HostileEntity;
++import net.minecraft.entity.mob.MobEntity;
++import net.minecraft.entity.mob.SlimeEntity;
++import net.minecraft.util.math.Box;
++import net.minecraft.world.GameMode;
++import org.lwjgl.glfw.GLFW;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++
++/**
++ * Client-side per-tick scan behind {@link MonsterHighlighter}.
++ *
++ * <p>Moved out of a {@code ClientPlayerEntity#tick} mixin on purpose: in Minecraft 1.21.11
++ * {@code ClientPlayerEntity} does not declare {@code tick()} (it is inherited from {@code Entity},
++ * {@code method_5773}), and Mixin only matches methods physically present in the target class. The
++ * old injection therefore resolved to nothing and, with {@code defaultRequire = 1} plus
++ * {@code "required": true}, the mod aborted the game launch instead of drawing an overlay.
++ * {@code MinecraftClient#tick()} is declared, so hooking it restores the behaviour.
++ */
++@Environment(EnvType.CLIENT)
++public final class HighlightScanner {
++	private static final double RANGE_XZ = 16.0D;
++	private static final double RANGE_Y = 8.0D;
++
++	private static final Logger LOGGER = LoggerFactory.getLogger("spidersense-pro");
++
++	/** Replaced every tick, so it never pins an old world; it only detects "the world changed". */
++	private static ClientWorld lastWorld;
++
++	private HighlightScanner() {
++	}
++
++	public static void onClientTick(MinecraftClient client) {
++		try {
++			scan(client);
++		} catch (RuntimeException | LinkageError e) {
++			// Never let a scan failure reach the client tick loop: there the game answers with a
++			// crash screen rather than a missing overlay.
++			MonsterHighlighter.clear();
++			LOGGER.error("SpiderSense PRO scan failed, highlight state reset: {}", e.toString());
++		}
++	}
++
++	private static void scan(MinecraftClient client) {
++		ClientWorld world = client.world;
++		if (world != lastWorld) {
++			lastWorld = world;
++			MonsterHighlighter.onWorldChange();
++		}
++		ClientPlayerEntity player = client.player;
++		if (world == null || player == null || client.interactionManager == null
++				|| client.interactionManager.getCurrentGameMode() != GameMode.SURVIVAL) {
++			MonsterHighlighter.clear();
++			return;
++		}
++
++		// Fresh result every tick, exactly like the previous ClientPlayerEntity.tick hook did.
++		MonsterHighlighter.clear();
++
++		Box box = new Box(
++				player.getX() - RANGE_XZ, player.getY() - RANGE_Y, player.getZ() - RANGE_XZ,
++				player.getX() + RANGE_XZ, player.getY() + RANGE_Y, player.getZ() + RANGE_XZ);
++
++		// Do not treat typing in chat or an unfocused window as a modifier override.
++		long window = client.getWindow().getHandle();
++		boolean allowKeys = client.currentScreen == null && client.isWindowFocused();
++		boolean shift = allowKeys && (pressed(window, GLFW.GLFW_KEY_LEFT_SHIFT)
++				|| pressed(window, GLFW.GLFW_KEY_RIGHT_SHIFT));
++		boolean ctrl = allowKeys && (pressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
++				|| pressed(window, GLFW.GLFW_KEY_RIGHT_CONTROL));
++
++		MonsterHighlighter.entities.addAll(world.getEntitiesByClass(MobEntity.class, box,
++				mob -> mob.isAlive() && (mob instanceof HostileEntity || mob instanceof SlimeEntity)
++						&& (shift || mob.canSee(player))));
++		if (ctrl) {
++			world.getPlayers().stream()
++					.filter(other -> other != player && other.isAlive() && !other.isSpectator()
++							&& box.contains(other.getX(), other.getY(), other.getZ()))
++					.forEach(MonsterHighlighter.entities::add);
++		}
++		MonsterHighlighter.updateClosestMob(player);
++	}
++
++	private static boolean pressed(long window, int key) {
++		// glfwGetKey is only legal from the thread that owns the window: this runs inside the
++		// client tick, which is that thread.
++		return GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS;
++	}
++}
+diff --git a/src/main/java/com/nort8985/spidersensepro/MonsterHighlighter.java b/src/main/java/com/nort8985/spidersensepro/MonsterHighlighter.java
+index 700a6a8..a1a7d3f 100644
+--- a/src/main/java/com/nort8985/spidersensepro/MonsterHighlighter.java
++++ b/src/main/java/com/nort8985/spidersensepro/MonsterHighlighter.java
+@@ -13,8 +13,23 @@ public final class MonsterHighlighter {
+     public static Entity closestMob;
+     public static double closestDistance;
+ 
++    private static int worldGeneration;
++
+     private MonsterHighlighter() { }
+ 
++    /**
++     * Bumped whenever the tracked world changes. The HUD guard compares a remembered value against
++     * it, so a failure in one world does not keep the overlay switched off after rejoining.
++     */
++    public static void onWorldChange() {
++        clear();
++        worldGeneration++;
++    }
++
++    public static int worldGeneration() {
++        return worldGeneration;
++    }
++
+     public static void clear() {
+         entities.clear();
+         closestMob = null;
+diff --git a/src/main/java/com/nort8985/spidersensepro/mixin/ClientPlayerEntityMixin.java b/src/main/java/com/nort8985/spidersensepro/mixin/ClientPlayerEntityMixin.java
+deleted file mode 100644
+index 7979c7d..0000000
+--- a/src/main/java/com/nort8985/spidersensepro/mixin/ClientPlayerEntityMixin.java
++++ /dev/null
+@@ -1,54 +0,0 @@
+-package com.nort8985.spidersensepro.mixin;
+-
+-import com.nort8985.spidersensepro.MonsterHighlighter;
+-import net.minecraft.client.MinecraftClient;
+-import net.minecraft.client.network.ClientPlayerEntity;
+-import net.minecraft.entity.mob.HostileEntity;
+-import net.minecraft.entity.mob.MobEntity;
+-import net.minecraft.entity.mob.SlimeEntity;
+-import net.minecraft.util.math.Box;
+-import net.minecraft.world.GameMode;
+-import org.lwjgl.glfw.GLFW;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+-
+-@Mixin(ClientPlayerEntity.class)
+-public class ClientPlayerEntityMixin {
+-    @Inject(method = "tick", at = @At("TAIL"))
+-    private void highlight(CallbackInfo ci) {
+-        MinecraftClient client = MinecraftClient.getInstance();
+-        ClientPlayerEntity player = (ClientPlayerEntity) (Object) this;
+-        MonsterHighlighter.clear();
+-        if (client.world == null || client.interactionManager == null
+-                || client.interactionManager.getCurrentGameMode() != GameMode.SURVIVAL) {
+-            return;
+-        }
+-
+-        Box box = new Box(player.getX() - 16, player.getY() - 8, player.getZ() - 16,
+-                player.getX() + 16, player.getY() + 8, player.getZ() + 16);
+-        // Do not treat typing in chat or an unfocused window as an override.
+-        long window = client.getWindow().getHandle();
+-        boolean allowKeys = client.currentScreen == null && client.isWindowFocused();
+-        boolean shift = allowKeys && (pressed(window, GLFW.GLFW_KEY_LEFT_SHIFT)
+-                || pressed(window, GLFW.GLFW_KEY_RIGHT_SHIFT));
+-        boolean ctrl = allowKeys && (pressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
+-                || pressed(window, GLFW.GLFW_KEY_RIGHT_CONTROL));
+-
+-        MonsterHighlighter.entities.addAll(client.world.getEntitiesByClass(MobEntity.class, box,
+-                mob -> mob.isAlive() && (mob instanceof HostileEntity || mob instanceof SlimeEntity)
+-                        && (shift || mob.canSee(player))));
+-        if (ctrl) {
+-            client.world.getPlayers().stream()
+-                    .filter(other -> other != player && other.isAlive() && !other.isSpectator()
+-                            && box.contains(other.getX(), other.getY(), other.getZ()))
+-                    .forEach(MonsterHighlighter.entities::add);
+-        }
+-        MonsterHighlighter.updateClosestMob(player);
+-    }
+-
+-    private static boolean pressed(long window, int key) {
+-        return GLFW.glfwGetKey(window, key) == GLFW.GLFW_PRESS;
+-    }
+-}
+diff --git a/src/main/java/com/nort8985/spidersensepro/mixin/InGameHudMixin.java b/src/main/java/com/nort8985/spidersensepro/mixin/InGameHudMixin.java
+index cea2f92..e4cc048 100644
+--- a/src/main/java/com/nort8985/spidersensepro/mixin/InGameHudMixin.java
++++ b/src/main/java/com/nort8985/spidersensepro/mixin/InGameHudMixin.java
+@@ -30,9 +30,18 @@ public class InGameHudMixin {
+     private static final int MAX_FAILURES = 5;
+     /** Set when the overlay gave up; the HUD keeps working without it. */
+     private static boolean disabledAfterError;
++    /** World generation the current failure history belongs to. */
++    private static int guardedGeneration;
+ 
+     @Inject(method = "render", at = @At("TAIL"))
+     void renderMonsterOverlay(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
++        if (guardedGeneration != MonsterHighlighter.worldGeneration()) {
++            // A new world gets a fresh start: a failure in the previous one must not keep the
++            // overlay switched off for the rest of the session.
++            guardedGeneration = MonsterHighlighter.worldGeneration();
++            disabledAfterError = false;
++            GUARD.reset();
++        }
+         if (disabledAfterError) {
+             return;
+         }
+@@ -68,11 +77,12 @@ public class InGameHudMixin {
+         String displayText = arrow + " " + text;
+ 
+         TextRenderer textRenderer = client.textRenderer;
+-        int screenWidth = client.getWindow().getScaledWidth();
+-        int x = screenWidth / 2 - textRenderer.getWidth(displayText) / 2;
++        // measured once per frame instead of three times
++        int textWidth = textRenderer.getWidth(displayText);
++        int x = client.getWindow().getScaledWidth() / 2 - textWidth / 2;
+         int y = client.getWindow().getScaledHeight() - 50;
+ 
+-        context.fill(x - 2, y - 2, x + textRenderer.getWidth(displayText) + 2, y + textRenderer.fontHeight + 2, 0x80000000);
++        context.fill(x - 2, y - 2, x + textWidth + 2, y + textRenderer.fontHeight + 2, 0x80000000);
+         context.drawText(textRenderer, displayText, x, y, 0xFFFF0000, false);
+     }
+ }
+diff --git a/src/main/java/com/nort8985/spidersensepro/mixin/MinecraftClientMixin.java b/src/main/java/com/nort8985/spidersensepro/mixin/MinecraftClientMixin.java
+index ea3fc4f..eeb7477 100644
+--- a/src/main/java/com/nort8985/spidersensepro/mixin/MinecraftClientMixin.java
++++ b/src/main/java/com/nort8985/spidersensepro/mixin/MinecraftClientMixin.java
+@@ -1,5 +1,6 @@
+ package com.nort8985.spidersensepro.mixin;
+ 
++import com.nort8985.spidersensepro.HighlightScanner;
+ import com.nort8985.spidersensepro.MonsterHighlighter;
+ import net.minecraft.client.MinecraftClient;
+ import net.minecraft.entity.Entity;
+@@ -20,6 +21,16 @@ public class MinecraftClientMixin {
+         }
+     }
+ 
++    /**
++     * Runs the highlight scan once per client tick, after the world and the player have ticked.
++     * Replaces the old {@code ClientPlayerEntity#tick} injection: in 1.21.11 ClientPlayerEntity
++     * inherits tick() instead of declaring it, and Mixin only matches methods present in the
++     * target class, so that injector never applied and the mod aborted game startup.
++     */
++    @Inject(method = "tick", at = @At("TAIL"))
++        void spidersensepro$scan(CallbackInfo ci) {
++            HighlightScanner.onClientTick((MinecraftClient) (Object) this);
++        }
+     @Inject(method = "hasOutline", at = @At("RETURN"), cancellable = true)
+     void outline(Entity entity, CallbackInfoReturnable<Boolean> cir) {
+         MinecraftClient client = (MinecraftClient) (Object) this;
+diff --git a/src/main/resources/spidersensepro.mixins.json b/src/main/resources/spidersensepro.mixins.json
+index 1fb4298..3aaaf19 100644
+--- a/src/main/resources/spidersensepro.mixins.json
++++ b/src/main/resources/spidersensepro.mixins.json
+@@ -4,7 +4,6 @@
+   "package": "com.nort8985.spidersensepro.mixin",
+   "compatibilityLevel": "JAVA_21",
+   "client": [
+-    "ClientPlayerEntityMixin",
+     "InGameHudMixin",
+     "MinecraftClientMixin"
+   ],
+-- 
+2.39.5
+

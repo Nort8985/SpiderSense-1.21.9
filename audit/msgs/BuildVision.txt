@@ -1,0 +1,27 @@
+Keep render state from leaking, respect F1, stop keybindings firing into screens
+
+Three defects that all showed up as the game drawing wrong things rather than as a
+mod error, which is why they survived CI: the strings inside @Inject and the shape of
+the pose stack are not checked by the compiler.
+
+GhostBlockRenderer / HighlightRenderer: pushPose() had no finally guard. If a block
+model threw, the matching popPose() never ran and the world PoseStack stayed one level
+deeper for the rest of the frame - which shifts or hides unrelated rendering (hand,
+entities, other mods' overlays), and the failure pattern depends on pass order. The
+ghost render now counts its own pushes and unwinds exactly that many in finally, and
+always drains ghostBuffers.end(); the highlight renderer got the same try/finally.
+
+KeyBindings.tick(): vanilla keeps processing key bindings while a screen is open (that
+is why F3 works in the inventory), so the plain-arrow nudge keys, R/T/M/O/L/U/H and B
+fired while the player typed in chat or in the schematic search field, and everything
+pressed while a screen was open stayed queued and fired as a burst the moment it
+closed - moving the ghost several blocks at once. The handler now drains those queues
+when a screen is open instead of acting on them; every binding still works from the
+world exactly as before.
+
+BuildOverlay.render(): a HUD element registered through HudElementRegistry is not
+covered by the vanilla hideGui check, so F1 left the panel on an otherwise empty screen.
+It now returns early when options.hideGui is set.
+
+docs/release-notes-1.0.5.md describes the changes; version bumped to 1.0.5 since 1.0.4
+is released.

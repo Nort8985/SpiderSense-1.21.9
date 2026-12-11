@@ -1,0 +1,68 @@
+From 71e4b0ef39561dc5e07b70664717490027bfc2b9 Mon Sep 17 00:00:00 2001
+From: Nort8985 <assasin22052007@gmail.com>
+Date: Fri, 11 Dec 2026 02:31:57 +0000
+Subject: [PATCH] Use the yarn names for the 1.21.11 screen methods
+
+The two screen mixins injected by hard-coded intermediary ids: HandledScreenMixin used
+method_37432 and ScreenAccessMixin method_37063 / method_37066. Those ids are not wrong
+today - the methods still exist and Mixin resolves them - but they are a compile-time
+blind spot: the moment the mapping shifts, the injection silently resolves to nothing
+and the mod stops working with no error in the log. The yarn names are the stable,
+readable handle and are what the 1.21.11 branch maps:
+
+  method_37432 -> handledScreenTick
+  method_37063 -> addDrawableChild
+  method_37066 -> remove (the Renderable aspect)
+
+Behaviour is unchanged; version bumped to 1.0.4 because 1.0.3 is released.
+---
+ gradle.properties                                             | 2 +-
+ .../com/nort8985/chestfound/mixin/HandledScreenMixin.java     | 2 +-
+ .../java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java | 4 ++--
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/gradle.properties b/gradle.properties
+index 58c9385..2d55bc3 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -11,7 +11,7 @@ loom_version=1.14.10
+ fabric_api_version=0.141.6+1.21.11
+ 
+ # Mod properties
+-mod_version=1.0.3
++mod_version=1.0.4
+ maven_group=com.nort8985
+ archives_base_name=chestfound
+ 
+diff --git a/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java b/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
+index ec017b7..715de1a 100644
+--- a/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
++++ b/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
+@@ -64,7 +64,7 @@ public abstract class HandledScreenMixin {
+ 	 * in a state that never renders again. The button is a convenience, so it is guarded and gives up
+ 	 * after a few failures instead of breaking every container window.
+ 	 */
+-	@Inject(method = "method_37432", at = @At("TAIL"))
++	@Inject(method = "handledScreenTick", at = @At("TAIL"))
+ 	private void chestfound$maintainButton(CallbackInfo ci) {
+ 		if (disabledAfterError) {
+ 			return;
+diff --git a/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java b/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
+index 4242311..0bebed3 100644
+--- a/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
++++ b/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
+@@ -16,9 +16,9 @@ import org.spongepowered.asm.mixin.gen.Invoker;
+  */
+ @Mixin(Screen.class)
+ public interface ScreenAccessMixin {
+-	@Invoker("method_37063")
++	@Invoker("addDrawableChild")
+ 	<T extends Element & Drawable & Selectable> T chestfound$addDrawableChild(T child);
+ 
+-	@Invoker("method_37066")
++	@Invoker("remove")
+ 	void chestfound$remove(Element child);
+ }
+-- 
+2.39.5
+

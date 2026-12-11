@@ -4,3 +4,8 @@ out/
 run/
 .idea/
 *.iml
+
+vendor/
+
+# written back by CI (force-added there); never part of a local commit
+/ci/
