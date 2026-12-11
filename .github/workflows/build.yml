@@ -91,7 +91,9 @@ jobs:
             for cls in "$tmp"/com/nort8985/spidersense/mixin/*.class; do
               [ -e "$cls" ] || continue
               echo "== $(basename "$cls") intermediary references:"
-              javap -p -c "$cls" 2>/dev/null | grep -oE '(method|field)_[0-9]+' | sort -u | sed -n '1,14p'
+              javap -p -c "$cls" > /tmp/javap.txt 2>/dev/null || true
+              grep -oE '(method|field)_[0-9]+' /tmp/javap.txt | sort -u | sed -n '1,14p' || echo "   (none)"
+              wc -l < /tmp/javap.txt | sed 's/^/   javap lines: /'
             done
             refmap=$(unzip -l "$jar" 2>/dev/null | awk '/refmap/ {print $4}' | head -1)
             if [ -n "$refmap" ]; then
@@ -115,7 +117,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f ci/build.log
-          if [ -f ci-jar-inspect.txt ]; then git add -f ci-jar-inspect.txt; fi
+          if [ -f ci/jar-inspect.txt ]; then git add -f ci/jar-inspect.txt; fi
           if ! git diff --cached --quiet; then
             git commit -q -m "ci: build log for ${{ github.sha }} [skip ci]"
             git push -q "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
