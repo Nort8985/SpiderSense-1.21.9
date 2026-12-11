@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew build --stacktrace --no-daemon --console=plain
+
+      - name: Inspect the shipped jar
+        run: |
+          set -euo pipefail
+          jar=$(ls build/libs/*.jar | grep -v -e '-sources' -e '-dev' | head -1)
+          echo "== $jar"
+          unzip -l "$jar" | tail -5
+          echo "--- fabric.mod.json ---";  unzip -p "$jar" fabric.mod.json
+          echo "--- spidersense.mixins.json ---"; unzip -p "$jar" spidersense.mixins.json
+          for cls in com/nort8985/spidersense/mixin/InGameHudMixin com/nort8985/spidersense/mixin/MinecraftClientMixin com/nort8985/spidersense/mixin/ServerPlayerEntityMixin; do
+            echo "== $cls"
+            unzip -o -q "$jar" "$cls.class" -d /tmp/x || true
+            javap -p -c "/tmp/x/$cls.class" 2>/dev/null | grep -oE "(method|field)_[0-9]+" | sort -u | head -12 || true
+          done
+          refmap=$(unzip -l "$jar" | awk '/refmap/ {print $4}' | head -1)
+          if [ -n "$refmap" ]; then
+            echo "--- $refmap ---"; unzip -p "$jar" "$refmap"
+          else
+            echo "no refmap inside the jar"
+          fi
+        continue-on-error: true
+
+      - name: Unit tests
+        run: ./gradlew test --no-daemon --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spidersense-1.21.11
+          path: build/libs/*.jar
+          if-no-files-found: error
