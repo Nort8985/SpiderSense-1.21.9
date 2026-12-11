@@ -1,0 +1,176 @@
+diff --git a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java b/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
+index c7a7fe0..1cc5e83 100644
+--- a/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
++++ b/src/main/java/com/nort8985/buildvision/keys/KeyBindings.java
+@@ -60,6 +60,15 @@ public final class KeyBindings {
+ 
+ 	/** Called once per client tick; consumes queued key presses. */
+ 	public void tick() {
++		// While a screen is open the widgets own the keyboard. Vanilla still feeds key bind clicks
++		// with a GUI up (the same way F3 works over an inventory), so a bare arrow key or a letter
++		// typed into the schematic search box would move, rotate, mirror or reset the placement, and
++		// every press made while a window was open would fire in a burst the moment it closed.
++		// Draining the queue keeps all actions available from the world and removes both problems.
++		if (this.client.minecraft().screen != null) {
++			drainQueuedClicks();
++			return;
++		}
+ 		BuildVisionConfig config = this.client.configManager().config();
+ 		while (openGui.consumeClick()) {
+ 			if (this.client.minecraft().screen == null) {
+@@ -117,4 +126,17 @@ public final class KeyBindings {
+ 			this.client.configManager().save();
+ 		}
+ 	}
++	/** Consumes every queued press without acting on it. */
++	private static void drainQueuedClicks() {
++		for (KeyMapping mapping : new KeyMapping[] { openGui, toggleRender, rotateClockwise, rotateCounterClockwise,
++				mirror, moveXPlus, moveXMinus, moveZPlus, moveZMinus, moveYPlus, moveYMinus, cycleMode,
++				toggleHighlight, reset, toggleOverlay }) {
++			if (mapping != null) {
++				while (mapping.consumeClick()) {
++					// discard
++				}
++			}
++		}
++	}
++
+ }
+diff --git a/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java b/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
+index c13a6c3..9c60206 100644
+--- a/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
++++ b/src/main/java/com/nort8985/buildvision/render/GhostBlockRenderer.java
+@@ -84,7 +84,38 @@ public final class GhostBlockRenderer {
+ 		this.indexedSchematic = null;
+ 	}
+ 
++	/**
++	 * Guarded entry point. {@link PoseStack} pairs must unwind even when a model throws: a pose left
++	 * on the stack corrupts every transform that the rest of the frame renders with, which is how a
++	 * world-space mod makes blocks, the crosshair or the hand appear displaced or vanish.
++	 */
+ 	public void render(WorldRenderContext context) {
++		PoseStack matrices = context.matrices();
++		try {
++			renderInner(context);
++		} finally {
++			while (this.poseDepth > 0) {
++				matrices.popPose();
++				this.poseDepth--;
++			}
++			this.ghostBuffers.end();
++		}
++	}
++
++	/** Number of poses this renderer pushed and has not popped yet. Client thread only. */
++	private int poseDepth;
++
++	private void push(PoseStack matrices) {
++		matrices.pushPose();
++		this.poseDepth++;
++	}
++
++	private void pop(PoseStack matrices) {
++		matrices.popPose();
++		this.poseDepth--;
++	}
++
++	private void renderInner(WorldRenderContext context) {
+ 		Minecraft minecraft = Minecraft.getInstance();
+ 		ClientLevel level = minecraft.level;
+ 		BuildVisionConfig config = this.configManager.config();
+@@ -131,7 +162,7 @@ public final class GhostBlockRenderer {
+ 
+ 		VertexConsumer boxConsumer = mode == RenderMode.BOX ? consumers.getBuffer(RenderTypes.debugFilledBox()) : null;
+ 
+-		matrices.pushPose();
++		this.push(matrices);
+ 		matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+ 		float tintStrength = mode == RenderMode.TINTED ? config.tintStrength : 0.0F;
+ 		this.ghostBuffers.begin(consumers, config.colorMissing, tintStrength, config.ghostAlpha);
+@@ -225,14 +256,14 @@ public final class GhostBlockRenderer {
+ 							offsetX + 1.0F, offsetY + 1.0F, offsetZ + 1.0F, Colors.withAlpha(color, config.ghostAlpha));
+ 				} else {
+ 					this.ghostBuffers.setTint(color);
+-					matrices.pushPose();
++					this.push(matrices);
+ 					matrices.translate(blockX, blockY, blockZ);
+ 					dispatcher.renderSingleBlock(state, matrices, this.ghostBuffers, FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+-					matrices.popPose();
++					this.pop(matrices);
+ 				}
+ 
+ 				if (++rendered >= budget) {
+-					matrices.popPose();
++					this.pop(matrices);
+ 					this.ghostBuffers.end();
+ 					this.lastRenderedCount = rendered;
+ 					return;
+@@ -240,7 +271,7 @@ public final class GhostBlockRenderer {
+ 			}
+ 		}
+ 
+-		matrices.popPose();
++		this.pop(matrices);
+ 		this.ghostBuffers.end();
+ 		this.lastRenderedCount = rendered;
+ 	}
+diff --git a/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java b/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
+index 5f5f558..55144f7 100644
+--- a/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
++++ b/src/main/java/com/nort8985/buildvision/render/HighlightRenderer.java
+@@ -42,20 +42,24 @@ public final class HighlightRenderer {
+ 		}
+ 		Vec3 camera = minecraft.gameRenderer.getMainCamera().position();
+ 		PoseStack matrices = context.matrices();
++		// The pose is released in a finally block: if a vertex call throws, an unbalanced PoseStack
++		// would offset the transform for everything the frame renders afterwards.
+ 		matrices.pushPose();
+-		matrices.translate(target.getX() - camera.x, target.getY() - camera.y, target.getZ() - camera.z);
+-		Matrix4f matrix = matrices.last().pose();
++		try {
++			matrices.translate(target.getX() - camera.x, target.getY() - camera.y, target.getZ() - camera.z);
++			Matrix4f matrix = matrices.last().pose();
+ 
+-		VertexConsumer filled = context.consumers().getBuffer(RenderTypes.debugFilledBox());
+-		// outer soft glow
+-		BoxRenderer.drawFilledBox(filled, matrix, -INFLATE, -INFLATE, -INFLATE, 1.0F + INFLATE, 1.0F + INFLATE,
+-				1.0F + INFLATE, Colors.withAlpha(config.colorHighlight, 0.22F));
+-		// thin inner frame: six flat shells that read as an outline without needing a line pipeline
+-		float edge = 0.035F;
+-		int solid = Colors.withAlpha(config.colorHighlight, 0.85F);
+-		BoxRenderer.drawFilledBox(filled, matrix, -edge, -edge, -edge, 1.0F + edge, 0.0F, 0.0F + edge, solid);
+-		BoxRenderer.drawFilledBox(filled, matrix, -edge, 1.0F - edge, -edge, 1.0F + edge, 1.0F + edge, 1.0F + edge, solid);
+-
+-		matrices.popPose();
++			VertexConsumer filled = context.consumers().getBuffer(RenderTypes.debugFilledBox());
++			// outer soft glow
++			BoxRenderer.drawFilledBox(filled, matrix, -INFLATE, -INFLATE, -INFLATE, 1.0F + INFLATE, 1.0F + INFLATE,
++					1.0F + INFLATE, Colors.withAlpha(config.colorHighlight, 0.22F));
++			// thin inner frame: flat shells that read as an outline without needing a line pipeline
++			float edge = 0.035F;
++			int solid = Colors.withAlpha(config.colorHighlight, 0.85F);
++			BoxRenderer.drawFilledBox(filled, matrix, -edge, -edge, -edge, 1.0F + edge, 0.0F, 0.0F + edge, solid);
++			BoxRenderer.drawFilledBox(filled, matrix, -edge, 1.0F - edge, -edge, 1.0F + edge, 1.0F + edge, 1.0F + edge, solid);
++		} finally {
++			matrices.popPose();
++		}
+ 	}
+ }
+diff --git a/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java b/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
+index a2a2729..111da06 100644
+--- a/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
++++ b/src/main/java/com/nort8985/buildvision/ui/BuildOverlay.java
+@@ -47,6 +47,12 @@ public final class BuildOverlay implements HudElement {
+ 			return;
+ 		}
+ 		Minecraft minecraft = Minecraft.getInstance();
++		if (minecraft.options.hideGui) {
++			// F1 hides the whole HUD. An element registered through the Fabric HUD API is not covered by
++			// vanilla's own check, so honour it here: otherwise the panel keeps floating on an
++			// otherwise empty screen and the mod looks like it broke the hide-GUI feature.
++			return;
++		}
+ 		Font font = minecraft.font;
+ 		ProgressStats stats = this.client.progressTracker().stats();
+ 

@@ -1,0 +1,29 @@
+diff --git a/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java b/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
+index ec017b7..715de1a 100644
+--- a/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
++++ b/src/client/java/com/nort8985/chestfound/mixin/HandledScreenMixin.java
+@@ -64,7 +64,7 @@ public abstract class HandledScreenMixin {
+ 	 * in a state that never renders again. The button is a convenience, so it is guarded and gives up
+ 	 * after a few failures instead of breaking every container window.
+ 	 */
+-	@Inject(method = "method_37432", at = @At("TAIL"))
++	@Inject(method = "handledScreenTick", at = @At("TAIL"))
+ 	private void chestfound$maintainButton(CallbackInfo ci) {
+ 		if (disabledAfterError) {
+ 			return;
+diff --git a/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java b/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
+index 4242311..0bebed3 100644
+--- a/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
++++ b/src/client/java/com/nort8985/chestfound/mixin/ScreenAccessMixin.java
+@@ -16,9 +16,9 @@ import org.spongepowered.asm.mixin.gen.Invoker;
+  */
+ @Mixin(Screen.class)
+ public interface ScreenAccessMixin {
+-	@Invoker("method_37063")
++	@Invoker("addDrawableChild")
+ 	<T extends Element & Drawable & Selectable> T chestfound$addDrawableChild(T child);
+ 
+-	@Invoker("method_37066")
++	@Invoker("remove")
+ 	void chestfound$remove(Element child);
+ }

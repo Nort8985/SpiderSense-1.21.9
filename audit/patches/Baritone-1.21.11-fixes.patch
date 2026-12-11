@@ -1,0 +1,133 @@
+diff --git a/src/main/java/com/baritone/mixin/InputMixin.java b/src/main/java/com/baritone/mixin/InputMixin.java
+new file mode 100644
+index 0000000..51482a5
+--- /dev/null
++++ b/src/main/java/com/baritone/mixin/InputMixin.java
+@@ -0,0 +1,64 @@
++package com.baritone.mixin;
++
++import com.baritone.controller.BaritoneController;
++import net.minecraft.client.input.KeyboardInput;
++import net.minecraft.client.input.Input;
++import net.minecraft.util.PlayerInput;
++import net.minecraft.util.math.Vec2f;
++import org.spongepowered.asm.mixin.Mixin;
++import org.spongepowered.asm.mixin.Shadow;
++import org.spongepowered.asm.mixin.injection.At;
++import org.spongepowered.asm.mixin.injection.Inject;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++
++/**
++ * Overrides keyboard input while a Baritone task is active.
++ *
++ * <p><b>Why this targets {@code Input} and not {@code KeyboardInput}.</b> In Minecraft 1.21.11 the
++ * {@code tick()} method is declared on {@code net.minecraft.client.input.Input}
++ * ({@code method_3129 tick()V}); {@code KeyboardInput} no longer declares it at all - it only
++ * declares {@code <init>} and {@code getMovementMultiplier} (verified against the FabricMC/yarn
++ * {@code 1.21.11} mappings). Mixin resolves {@code @Inject} targets by iterating the methods that
++ * are physically present in the target class (see
++ * {@code org.spongepowered.asm.mixin.injection.selectors.TargetSelectors#findRootTargets}), so an
++ * injection into an inherited method never matches. With {@code defaultRequire = 1} and
++ * {@code "required": true} that is a fatal
++ * "Critical injection failure: @Inject ... could not find any targets matching 'tick'" error during
++ * startup: the game never reaches a screen, which reads to the player as "the mod removes the UI".
++ * The widely copied pre-1.21.9 example of mixing into {@code KeyboardInput#tick} is exactly that
++ * trap.
++ *
++ * <p>Targeting the declaring class keeps the original behaviour intact: the {@code instanceof}
++ * guard means only real keyboard input is rewritten, and the injection still runs at the tail of
++ * the per-tick input update, i.e. after vanilla read the keys and before the player moves.
++ */
++@Mixin(Input.class)
++public abstract class InputMixin {
++
++	/** Declared by {@code Input} in 1.21.11, public in the vanilla class. */
++	@Shadow
++	public PlayerInput playerInput;
++
++	@Shadow
++	public Vec2f movementVector;
++
++	@Inject(method = "tick", at = @At("TAIL"))
++	private void baritone$overrideInput(CallbackInfo ci) {
++		// Other Input implementations (scripted/test inputs) must stay untouched.
++		if (!((Object) this instanceof KeyboardInput)) {
++			return;
++		}
++		BaritoneController c = BaritoneController.INSTANCE;
++		if (c.getMode() == BaritoneController.Mode.IDLE) {
++			return;
++		}
++		boolean forward = c.wantForward;
++		boolean jump = c.wantJump;
++		boolean sneak = c.wantSneak;
++		boolean sprint = c.wantSprint && forward;
++
++		// PlayerInput record components, in order: forward, backward, left, right, jump, sneak, sprint.
++		this.playerInput = new PlayerInput(forward, false, false, false, jump, sneak, sprint);
++		this.movementVector = new Vec2f(0.0f, forward ? 1.0f : 0.0f);
++	}
++}
+diff --git a/src/main/java/com/baritone/mixin/KeyboardInputMixin.java b/src/main/java/com/baritone/mixin/KeyboardInputMixin.java
+deleted file mode 100644
+index 732b195..0000000
+--- a/src/main/java/com/baritone/mixin/KeyboardInputMixin.java
++++ /dev/null
+@@ -1,38 +0,0 @@
+-package com.baritone.mixin;
+-
+-import com.baritone.controller.BaritoneController;
+-import net.minecraft.client.input.Input;
+-import net.minecraft.client.input.KeyboardInput;
+-import net.minecraft.util.PlayerInput;
+-import net.minecraft.util.math.Vec2f;
+-import org.spongepowered.asm.mixin.Mixin;
+-import org.spongepowered.asm.mixin.injection.At;
+-import org.spongepowered.asm.mixin.injection.Inject;
+-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+-
+-/**
+- * Overrides keyboard input while Baritone is active.
+- *
+- * <p>Extends {@link Input} so {@code playerInput} and {@code movementVector}
+- * are accessed directly from the superclass without {@code @Shadow}
+- * (they are declared on {@code Input}, not on {@code KeyboardInput}).</p>
+- */
+-@Mixin(KeyboardInput.class)
+-public abstract class KeyboardInputMixin extends Input {
+-
+-    @Inject(method = "tick", at = @At("TAIL"))
+-    private void baritone$overrideInput(CallbackInfo ci) {
+-        BaritoneController c = BaritoneController.INSTANCE;
+-        if (c.getMode() == BaritoneController.Mode.IDLE) {
+-            return;
+-        }
+-        boolean forward = c.wantForward;
+-        boolean jump = c.wantJump;
+-        boolean sneak = c.wantSneak;
+-        boolean sprint = c.wantSprint && forward;
+-
+-        this.playerInput = new PlayerInput(forward, false, false, false, jump, sneak, sprint);
+-        float fwd = forward ? 1.0f : 0.0f;
+-        this.movementVector = new Vec2f(0.0f, fwd);
+-    }
+-}
+diff --git a/src/main/resources/baritone.mixins.json b/src/main/resources/baritone.mixins.json
+index 3cf077c..388f092 100644
+--- a/src/main/resources/baritone.mixins.json
++++ b/src/main/resources/baritone.mixins.json
+@@ -2,10 +2,10 @@
+ 	"required": true,
+ 	"package": "com.baritone.mixin",
+ 	"compatibilityLevel": "JAVA_21",
+-	"client": [
+-		"KeyboardInputMixin"
+-	],
+ 	"injectors": {
+ 		"defaultRequire": 1
+-	}
++	},
++	"client": [
++		"InputMixin"
++	]
+ }
