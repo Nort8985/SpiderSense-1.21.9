@@ -54,7 +54,7 @@ python3 audit/tools/check_mod_meta.py . vendor/Baritone ...      # метада�
 |---|---|---|---|---|
 | C1 | SpiderSense | `mixin/ClientPlayerEntityMixin` | `@Inject(ClientPlayerEntity.tick)` — метода нет в классе → кэш-краш при старте клиента | ✅ исправлено |
 | C2 | SpiderSense | `mixin/ServerPlayerEntityMixin` | `@Inject(ServerPlayerEntity.tick)` — то же, краш выделенного сервера | ✅ исправлено |
-| C3 | SpiderSense | `mixin/ServerPlayerEntityMixin` | `player.getEntityWorld()` — в 1.21.11 у `Entity` этого метода нет (есть `getServerWorld()`) → не компилируется; репо никогда не имело CI | ✅ исправлено |
+| C3 | SpiderSense | `mixin/ServerPlayerEntityMixin` | `player.getEntityWorld()` — в 1.21.11 у `Entity` этого метода нет → не компилировалось. Запасной `getServerWorld()` тоже оказался недоступен (не-public), мир берётся `@Shadow` поля `Entity#world` → подтверждено сборкой в CI (§10) | ✅ исправлено |
 | C4 | SpiderSense | `spidersense.mixins.json` | `MinecraftClientMixin` в **общей** секции `mixins` при `environment: "*"`: на выделенном сервере класса `MinecraftClient` нет → required mixin падает | ✅ исправлено |
 | C5 | SpiderSense PRO | `mixin/ClientPlayerEntityMixin` | C1 (копия free-версии) | ✅ исправлено (патч) |
 | C6 | Baritone | `mixin/KeyboardInputMixin` | `@Inject(KeyboardInput.tick)` → кэш-краш при старте клиента | ✅ исправлено (патч) |
@@ -81,7 +81,7 @@ inherited methods is not reliable and is avoided», но при этом исп�
    клиентский тик), тот же поток, и позиции уже обновлены. `ClientPlayerEntityMixin` удалён,
    `@Mixin` на него в конфиге больше нет.
 2. **C2/C3**: серверный mixin теперь целиится в `ServerPlayerEntity.playerTick()`
-   (`method_14226`, объявлен в классе) и использует `getServerWorld()` (`method_51469`).
+   (`method_14226`, объявлен в классе); мир — `@Shadow` поля `Entity#world` (`field_6002`), потому что `Entity.getWorld()` в 1.21.11 не существует, а `ServerPlayerEntity.getServerWorld()` не-public (проверено компилятором, §10).
    Добавлена защита от исключений с rate-limited логом: падение из тика игрока на сервере
    рвёт весь тик и дисконнектит всех игроков.
 3. **C4**: `MinecraftClientMixin` перенесён из `mixins` в `client`.
@@ -237,3 +237,27 @@ cd vendor/SpiderSense-1.21.9-PRO && ./gradlew build
 mixin-таргетам между разными модами нет; конфликты были внутри собственных таргетов каждого мода,
 и они устранены. Единственная реальная двойственность — SpiderSense и SpiderSense PRO рисуют
 одинаковый оверлей одновременно.
+
+## 10. Что показала реальная сборка (CI), а не только статика
+
+После аудита SpiderSense-1.21.9 был собран по-настоящему — первого раза за историю репозитория.
+
+| факт | следствие |
+|---|---|
+| `gradle/wrapper/gradle-wrapper.jar` не был закоммичен | чистый клон не собирался вообще (`Could not find or load main class org.gradle.wrapper.GradleWrapperMain`); добавлен официальный jar от Gradle 8.14 |
+| CI не было ни одного запуска | ни одна строка этого репо ранее не компилировалась |
+| первая сборка: 1 ошибка — `cannot find symbol: method getServerWorld()` | `Entity.getWorld()` в yarn 1.21.11 **отсутствует** (мапится только `setWorld`), а `ServerPlayerEntity.getServerWorld()` (`method_51469`) есть в маппингах, но не-public → из чужого пакета недоступен. Единственный корректный путь в mixin — `@Shadow` поля `Entity#world` (`field_6002`, тип `World`) |
+| после исправления: `compileJava`, `test`, `remapJar` — **BUILD SUCCESSFUL in 1m 6s** | компиляция, юнит-тесты и ремппинг jar подтверждены |
+| `StatusEffects.GLOWING` в `StatusEffects.mapping` не перечислен среди полей | **сомнение снято сборкой**: файл маппингов неполный (в нём всего одно FIELD при ~40 эффектах), имя реально — на него ссылается javadoc `BellBlockEntity`, компилятор его принимает |
+
+Отдельный вывод по методологии: маппинги yarn отвечают на вопрос «как имя мапится», но не на
+вопрос «можно ли это вызвать» — видимость (`public`/`protected`/package-private) в enigma-формате
+не записана. Строки вроде «метод есть в маппингах, значит код соберётся» неверны: подтверждает
+только компилятор. Поэтому в `build.yml` диагностика собирается аннотациями и коммитом `ci/*.log`
+— логи GitHub Actions из песочницы недоступны (их отдаёт хост вне allowlist), а аннотации и файл
+в репозитории доступны через API.
+
+**Четыре других репозитория собрать отсюда нельзя**: токен песочницы — прокси с правами только на
+SpiderSense-1.21.9 (`403 Resource not accessible by integration` при попытке создать ref в
+Baritone). Fixes там лежат проверенными патчами, а публикация — в `audit/PUBLISH.md`.
+
